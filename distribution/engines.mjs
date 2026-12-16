@@ -1,0 +1,29 @@
+import { accessSync, constants, readFileSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const pkg = JSON.parse(readFileSync(join(root, 'package.json')));
+export const engines = ['open-browser-use', 'open-computer-use'];
+
+function nativeRoot() {
+  const name = `freeuse-${process.platform}-${process.arch}`;
+  if (pkg.optionalDependencies?.[name] !== pkg.version) throw new Error(`Unsupported FreeUse target: ${name}`);
+  try {
+    const path = fileURLToPath(import.meta.resolve(`${name}/package.json`));
+    const native = JSON.parse(readFileSync(path));
+    if (native.name === name && native.version === pkg.version) return dirname(path);
+  } catch { /* npm can omit optional dependencies. */ }
+  throw new Error(`Missing or mismatched ${name}@${pkg.version}. Reinstall freeuse with optional dependencies enabled.`);
+}
+
+export function binary(name) {
+  if (!engines.includes(name)) throw new Error(`Unknown FreeUse engine: ${name}`);
+  const path = join(pkg.freeuseNative ? nativeRoot() : root, '.build', name);
+  try {
+    accessSync(path, constants.X_OK);
+    if (statSync(path).isFile()) return path;
+  } catch { /* Give the same instructions for missing and non-executable builds. */ }
+  const fix = pkg.freeuseNative ? 'Reinstall freeuse with optional dependencies enabled.' : 'Run npm run build first.';
+  throw new Error(`Cannot execute ${path}. ${fix}`);
+}
