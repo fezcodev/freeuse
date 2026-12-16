@@ -9,6 +9,10 @@ let latestState = {
   turnId: null
 };
 let cursorRenderer = null;
+let lastExplicitCursorAt = 0;
+let lastDomClickAt = 0;
+let lastDomFocusAt = 0;
+let localMoveSequence = -1;
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type === "OPEN_BROWSER_USE_PING") {
@@ -22,18 +26,36 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
   if (message?.type === "OPEN_BROWSER_USE_CURSOR") {
+    const x = Number(message.x) || 0;
+    const y = Number(message.y) || 0;
+    lastExplicitCursorAt = Date.now();
     latestState = {
       cursor: {
         moveSequence: message.moveSequence,
         visible: message.visible !== false,
-        x: Number(message.x) || 0,
-        y: Number(message.y) || 0
+        x,
+        y
       },
       isVisible: true,
       sessionId: typeof message.sessionId === "string" ? message.sessionId : latestState.sessionId,
       turnId: typeof message.turnId === "string" ? message.turnId : latestState.turnId
     };
     renderState(latestState);
+    if (message.click === true) {
+      spawnClickRipple(x, y);
+    }
+    sendResponse({ ok: true });
+    return true;
+  }
+  if (message?.type === "OPEN_BROWSER_USE_CURSOR_FOCUS") {
+    if (latestState.isVisible) {
+      lastExplicitCursorAt = Date.now();
+      moveCursorToElement(document.activeElement, {
+        click: false,
+        sessionId: message.sessionId,
+        turnId: message.turnId
+      });
+    }
     sendResponse({ ok: true });
     return true;
   }
@@ -141,8 +163,106 @@ function refreshCursorState() {
     .catch(() => {});
 }
 
+function spawnClickRipple(x, y) {
+  const root = document.getElementById(ROOT_ID);
+  if (!root || !Number.isFinite(x) || !Number.isFinite(y)) {
+    return;
+  }
+  const ring = document.createElement("div");
+  ring.dataset.testid = "browser-agent-click-ripple";
+  ring.style.position = "absolute";
+  ring.style.left = `${x}px`;
+  ring.style.top = `${y}px`;
+  ring.style.width = "18px";
+  ring.style.height = "18px";
+  ring.style.marginLeft = "-9px";
+  ring.style.marginTop = "-9px";
+  ring.style.borderRadius = "9999px";
+  ring.style.border = "2px solid rgba(56, 189, 248, 0.9)";
+  ring.style.background = "rgba(56, 189, 248, 0.22)";
+  ring.style.boxSizing = "border-box";
+  ring.style.pointerEvents = "none";
+  ring.style.transform = "scale(0.45)";
+  ring.style.opacity = "0.95";
+  ring.style.transition = "transform 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 300ms ease-out";
+  root.appendChild(ring);
+  window.requestAnimationFrame(() => {
+    ring.style.transform = "scale(2.1)";
+    ring.style.opacity = "0";
+  });
+  window.setTimeout(() => ring.remove(), 340);
+}
+
+function moveCursorToElement(element, { click = false, sessionId = null, turnId = null } = {}) {
+  if (!(element instanceof Element)) {
+    return false;
+  }
+  if (element === document.body || element === document.documentElement) {
+    return false;
+  }
+  const rect = element.getBoundingClientRect();
+  const viewport = readViewportSize();
+  if (
+    rect.width <= 2 ||
+    rect.height <= 2 ||
+    rect.right <= 0 ||
+    rect.bottom <= 0 ||
+    rect.left >= viewport.width ||
+    rect.top >= viewport.height
+  ) {
+    return false;
+  }
+  const x = Math.min(Math.max(rect.left + rect.width * 0.5, 4), Math.max(4, viewport.width - 4));
+  const y = Math.min(Math.max(rect.top + rect.height * 0.5, 4), Math.max(4, viewport.height - 4));
+  const moveSequence = localMoveSequence;
+  localMoveSequence -= 1;
+  latestState = {
+    cursor: { moveSequence, visible: true, x, y },
+    isVisible: true,
+    sessionId: typeof sessionId === "string" ? sessionId : latestState.sessionId,
+    turnId: typeof turnId === "string" ? turnId : latestState.turnId
+  };
+  renderState(latestState);
+  if (click) {
+    spawnClickRipple(x, y);
+  }
+  return true;
+}
+
 window.addEventListener("resize", () => renderState(latestState));
 window.visualViewport?.addEventListener("resize", () => renderState(latestState));
+window.addEventListener(
+  "click",
+  (event) => {
+    if (!latestState.isVisible) {
+      return;
+    }
+    const nowMs = Date.now();
+    if (nowMs - lastExplicitCursorAt < 150 || nowMs - lastDomClickAt < 200) {
+      return;
+    }
+    if (moveCursorToElement(event.target, { click: true })) {
+      lastDomClickAt = nowMs;
+    }
+  },
+  { capture: true, passive: true }
+);
+window.addEventListener(
+  "focusin",
+  (event) => {
+    if (!latestState.isVisible) {
+      return;
+    }
+    const nowMs = Date.now();
+    if (nowMs - lastExplicitCursorAt < 150 || nowMs - lastDomFocusAt < 250) {
+      return;
+    }
+    if (moveCursorToElement(event.target, { click: false })) {
+      lastDomFocusAt = nowMs;
+    }
+  },
+  { capture: true, passive: true }
+);
 refreshCursorState();
 
 const BASE_ROTATION = -44;

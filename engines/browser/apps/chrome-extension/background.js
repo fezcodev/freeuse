@@ -9,6 +9,9 @@ const DEFAULT_WEBMCP_TIMEOUT_MS = 10_000;
 const DEFAULT_WEBMCP_LIST_TIMEOUT_MS = 5_000;
 const WEBMCP_TIMEOUT_GRACE_MS = 1_500;
 const CURSOR_ARRIVAL_TIMEOUT_MS = 1_000;
+const AUTO_CURSOR_MOVE_THROTTLE_MS = 80;
+const AUTO_CURSOR_KEY_THROTTLE_MS = 250;
+const AUTO_CURSOR_EVAL_ENSURE_THROTTLE_MS = 1_000;
 const MAX_USER_TABS = 1000;
 const DEFAULT_SESSION_GROUP_TITLE = "Task - FreeUse";
 const DELIVERABLE_GROUP_TITLE = "✅ FreeUse";
@@ -303,6 +306,7 @@ class BrowserBackend {
     this.attachedTabs = new Set();
     this.activeTabsBySession = new Map();
     this.cursorByTabId = new Map();
+    this.autoCursorTimestampsByTabId = new Map();
     this.downloadFilenamesById = new Map();
     this.downloadUrlsById = new Map();
     this.downloadsById = new Map();
@@ -518,6 +522,7 @@ class BrowserBackend {
     for (const tabId of [...agentTabsToClose, ...userTabsToRelease, ...deliverableTabs]) {
       delete sessionState.tabOrigins[String(tabId)];
       this.cursorByTabId.delete(tabId);
+      this.autoCursorTimestampsByTabId.delete(tabId);
     }
     if (handoffTabs.length > 0) {
       sessionState.activeTabId = handoffTabs.includes(sessionState.activeTabId)
@@ -528,6 +533,9 @@ class BrowserBackend {
     } else {
       this.activeTabsBySession.delete(session.sessionId);
       await this.store.removeSession(session.sessionId);
+    }
+    for (const tabId of [...userTabsToRelease, ...deliverableTabs]) {
+      void this.publishCursorState(tabId);
     }
   }
 
@@ -564,7 +572,7 @@ class BrowserBackend {
   }
 
   async executeCdp(params) {
-    await this.requireSession(params);
+    const session = await this.requireSession(params);
     const target = params.target && typeof params.target === "object" ? params.target : {};
     const tabId = target.tabId;
     if (typeof tabId === "number") {
@@ -584,8 +592,82 @@ class BrowserBackend {
       if (typeof params.method !== "string") {
         throw new Error("executeCdp requires method");
       }
-      return await chrome.debugger.sendCommand(target, params.method, params.commandParams ?? {});
+      const commandParams = params.commandParams ?? {};
+      if (typeof tabId === "number") {
+        void this.syncCursorForCdp(session.sessionId, params.turn_id, tabId, params.method, commandParams);
+      }
+      return await chrome.debugger.sendCommand(target, params.method, commandParams);
     });
+  }
+
+  async syncCursorForCdp(sessionId, turnId, tabId, method, commandParams) {
+    try {
+      const nowMs = Date.now();
+      const times = this.autoCursorTimestampsByTabId.get(tabId) ?? { move: 0, key: 0, ensure: 0 };
+      if (method === "Input.dispatchMouseEvent") {
+        const type = commandParams?.type;
+        const x = commandParams?.x;
+        const y = commandParams?.y;
+        if (!Number.isFinite(x) || !Number.isFinite(y) || (x === 0 && y === 0)) {
+          return;
+        }
+        const isClick = type === "mousePressed";
+        if (!isClick && type !== "mouseMoved" && type !== "mouseWheel") {
+          return;
+        }
+        if (!isClick && nowMs - times.move < AUTO_CURSOR_MOVE_THROTTLE_MS) {
+          return;
+        }
+        times.move = nowMs;
+        this.autoCursorTimestampsByTabId.set(tabId, times);
+        if (!(await this.ensureCursorContentScript(sessionId, tabId))) {
+          return;
+        }
+        const moveSequence = this.nextCursorMoveSequence;
+        this.nextCursorMoveSequence += 1;
+        const cursor = { moveSequence, visible: true, x, y };
+        this.cursorByTabId.set(tabId, cursor);
+        await chrome.tabs.sendMessage(tabId, {
+          type: "OPEN_BROWSER_USE_CURSOR",
+          sessionId,
+          turnId,
+          moveSequence,
+          x,
+          y,
+          visible: true,
+          click: isClick
+        });
+        return;
+      }
+      if (method === "Input.dispatchKeyEvent") {
+        const type = commandParams?.type;
+        if (type !== "keyDown" && type !== "rawKeyDown" && type !== "char") {
+          return;
+        }
+        if (nowMs - times.key < AUTO_CURSOR_KEY_THROTTLE_MS) {
+          return;
+        }
+        times.key = nowMs;
+        this.autoCursorTimestampsByTabId.set(tabId, times);
+        if (!(await this.ensureCursorContentScript(sessionId, tabId))) {
+          return;
+        }
+        await chrome.tabs.sendMessage(tabId, {
+          type: "OPEN_BROWSER_USE_CURSOR_FOCUS",
+          sessionId,
+          turnId
+        });
+        return;
+      }
+      if (method === "Runtime.evaluate") {
+        if (nowMs - times.ensure < AUTO_CURSOR_EVAL_ENSURE_THROTTLE_MS) {
+          return;
+        }
+        times.ensure = nowMs;
+        this.autoCursorTimestampsByTabId.set(tabId, times);
+        await this.publishCursorState(tabId);
+      }
+    } catch {}
   }
 
   async webmcp_list_tools(params) {
@@ -876,6 +958,7 @@ class BrowserBackend {
     for (const tab of tabs) {
       if (hasTabId(tab)) {
         this.cursorByTabId.delete(tab.id);
+        this.autoCursorTimestampsByTabId.delete(tab.id);
       }
     }
     const sessionState = await this.store.getSession(session.sessionId);
@@ -1257,6 +1340,7 @@ class BrowserBackend {
         }
       }
       this.cursorByTabId.delete(tabId);
+      this.autoCursorTimestampsByTabId.delete(tabId);
     }
   }
 
