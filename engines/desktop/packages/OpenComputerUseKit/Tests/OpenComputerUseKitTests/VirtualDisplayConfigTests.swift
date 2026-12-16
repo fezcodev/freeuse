@@ -19,7 +19,7 @@ final class VirtualDisplayConfigTests: XCTestCase {
         XCTAssertFalse(VirtualDisplayConfig.resolve(document: ["virtualDisplay": false], environment: [:]).enabled)
     }
 
-    func testReloadedConfigControlsSchemaAndRejectsCreationBeforeAppLookup() throws {
+    func testStrictBackgroundIgnoresDisplayConfigForTools() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -40,7 +40,7 @@ final class VirtualDisplayConfigTests: XCTestCase {
         XCTAssertNil(placement())
         let dispatcher = ComputerUseToolDispatcher()
         XCTAssertThrowsError(try dispatcher.callTool(name: "get_app_state", arguments: ["app": "does-not-exist", "window_placement": "agent_display"])) { error in
-            XCTAssertTrue(error.localizedDescription.contains("disabled by virtualDisplay.enabled"))
+            XCTAssertTrue(error.localizedDescription.contains("Strict background mode"))
         }
         // Exercise the lower-level entry without creating a display or touching a real window.
         XCTAssertThrowsError(try AgentDisplay.shared.park(windowID: 0, pid: getpid(), window: AXUIElementCreateApplication(getpid()))) { error in
@@ -49,7 +49,7 @@ final class VirtualDisplayConfigTests: XCTestCase {
         XCTAssertEqual(AgentDisplay.shared.displayID, 0)
         try Data(#"{"virtualDisplay":{"enabled":true}}"#.utf8).write(to: file, options: .atomic)
         XCTAssertTrue(VirtualDisplayConfig.current.enabled)
-        XCTAssertEqual(placement()?["enum"] as? [String], ["keep", "agent_display", "restore"])
+        XCTAssertNil(placement())
         setenv(VirtualDisplayConfig.environmentKey, "false", 1)
         XCTAssertNil(placement())
         unsetenv(VirtualDisplayConfig.environmentKey)

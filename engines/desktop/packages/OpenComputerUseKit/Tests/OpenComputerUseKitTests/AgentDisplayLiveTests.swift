@@ -57,7 +57,7 @@ final class AgentDisplayLiveTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(2.5))
         let hiddenTitle = try waitForWindow(pid: window.pid, nameContaining: "ocu-agent-", onScreenOnly: false).name
         XCTAssertTrue(hiddenTitle.hasSuffix("hidden"), "Chrome must have hidden the covered page, got \(hiddenTitle)")
-        let hiddenSnapshot = try SnapshotBuilder.build(for: descriptor, recoveryPolicy: .readOnly)
+        let hiddenSnapshot = try SnapshotBuilder.build(for: descriptor)
         XCTAssertFalse(hiddenSnapshot.treeLines.contains { $0.contains("sky probe paragraph") }, "hidden page must not expose web content")
         XCTAssertTrue(hiddenSnapshot.treeLines.contains { $0.hasPrefix("Note: this window is covered") })
 
@@ -76,7 +76,7 @@ final class AgentDisplayLiveTests: XCTestCase {
         let visibleTitle = try waitForWindow(pid: window.pid, nameContaining: "visible", onScreenOnly: false).name
         XCTAssertTrue(visibleTitle.hasSuffix("visible"), "Chrome must consider the parked page visible")
 
-        let parkedSnapshot = try SnapshotBuilder.build(for: descriptor, recoveryPolicy: .readOnly)
+        let parkedSnapshot = try SnapshotBuilder.build(for: descriptor)
         XCTAssertEqual(parkedSnapshot.targetWindowID, window.id)
         XCTAssertTrue(parkedSnapshot.treeLines.contains { $0.contains("sky probe paragraph") }, "parked snapshot must include web content")
         XCTAssertNotNil(parkedSnapshot.screenshotData)

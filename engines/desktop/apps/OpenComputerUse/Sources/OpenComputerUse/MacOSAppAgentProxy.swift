@@ -27,7 +27,12 @@ enum MacOSAppAgentProxy {
     }
 
     static func shouldProxy(command: OpenComputerUseCLICommand) -> Bool {
-        shouldUseMacOSAppAgentProxy(
+        // A separately installed app agent could run upstream's foreground recovery paths.
+        switch command {
+        case .mcp, .snapshot, .call, .listApps: return false
+        default: break
+        }
+        return shouldUseMacOSAppAgentProxy(
             command: command,
             proxyDisabled: proxyDisabled,
             appBundleAvailable: PermissionSupport.currentAppBundleURL() != nil,

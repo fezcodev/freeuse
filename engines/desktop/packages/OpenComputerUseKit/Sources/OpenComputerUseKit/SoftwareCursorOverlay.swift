@@ -69,11 +69,7 @@ public enum VisualCursorSupport {
 }
 
 func visualCursorEnabled(environment: [String: String]) -> Bool {
-    guard let rawValue = environment["OPEN_COMPUTER_USE_VISUAL_CURSOR"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
-        return true
-    }
-
-    return !["0", "false", "no", "off"].contains(rawValue)
+        environment["OPEN_COMPUTER_USE_VISUAL_CURSOR"] == "1"
 }
 
 func visualCursorBurstFloor(environment: [String: String]) -> Double {

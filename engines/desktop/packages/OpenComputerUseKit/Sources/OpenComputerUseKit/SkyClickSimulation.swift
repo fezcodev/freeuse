@@ -136,71 +136,42 @@ enum SkyClickDispatcher {
         // WindowServer does not publish field 58's accepted width.
         let clickGroupID = Int64(DispatchTime.now().uptimeNanoseconds % 1_000_000_000)
 
-        let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let focusContext: SkyLightSyntheticFocusContext?
-        if frontmostPID == target.pid {
-            focusContext = nil
-        } else {
-            focusContext = try spi.beginSyntheticTargetFocus(
-                targetPID: target.pid,
-                targetWindowID: target.windowID
-            )
-        }
-
-        do {
-            for step in recipe {
-                try requireUsableComputerUseSession()
-                let screenPoint = step.pointKind == .target ? target.screenPoint : primerScreenPoint
-                let windowPoint = step.pointKind == .target ? target.windowPoint : primerWindowPoint
-                guard let event = CGEvent(
-                    mouseEventSource: source,
-                    mouseType: step.kind.cgEventType,
-                    mouseCursorPosition: screenPoint,
-                    mouseButton: .left
-                ) else {
-                    throw ComputerUseError.message(
-                        "Failed to create sky_click mouse event \(step.kind.cgEventType.rawValue)."
-                    )
-                }
-
-                try stamp(
-                    event,
-                    target: target,
-                    windowPoint: windowPoint,
-                    clickState: step.clickState,
-                    phase: step.phase,
-                    clickGroupID: clickGroupID,
-                    spi: spi
+        for step in recipe {
+            try requireUsableComputerUseSession()
+            let screenPoint = step.pointKind == .target ? target.screenPoint : primerScreenPoint
+            let windowPoint = step.pointKind == .target ? target.windowPoint : primerWindowPoint
+            guard let event = CGEvent(
+                mouseEventSource: source,
+                mouseType: step.kind.cgEventType,
+                mouseCursorPosition: screenPoint,
+                mouseButton: .left
+            ) else {
+                throw ComputerUseError.message(
+                    "Failed to create sky_click mouse event \(step.kind.cgEventType.rawValue)."
                 )
-
-                // The current Cua Driver Chromium recipe deliberately posts through
-                // both channels: SkyLight reaches Chromium/Catalyst while the public
-                // path preserves AppKit compatibility. This is one dispatch policy,
-                // not a retry after an observed failure.
-                try spi.postToPid(event, pid: target.pid)
-                event.postToPid(target.pid)
-
-                let delay = step.delayAfter * InputTiming.skyClickDelayScale
-                if delay > 0 {
-                    Thread.sleep(forTimeInterval: delay)
-                }
             }
-        } catch {
-            if let focusContext {
-                try? spi.endSyntheticTargetFocus(focusContext)
-            }
-            throw error
-        }
 
-        if let focusContext {
-            // SkyLight delivery is asynchronous. Keep the target's AppKit
-            // synthetic active state long enough for Chromium's renderer hop
-            // to consume the final mouse-up before deactivating only the target.
-            let rendererSettle = 0.100 * InputTiming.skyClickDelayScale
-            if rendererSettle > 0 {
-                Thread.sleep(forTimeInterval: rendererSettle)
+            try stamp(
+                event,
+                target: target,
+                windowPoint: windowPoint,
+                clickState: step.clickState,
+                phase: step.phase,
+                clickGroupID: clickGroupID,
+                spi: spi
+            )
+
+            // The current Cua Driver Chromium recipe deliberately posts through
+            // both channels: SkyLight reaches Chromium/Catalyst while the public
+            // path preserves AppKit compatibility. This is one dispatch policy,
+            // not a retry after an observed failure.
+            try spi.postToPid(event, pid: target.pid)
+            event.postToPid(target.pid)
+
+            let delay = step.delayAfter * InputTiming.skyClickDelayScale
+            if delay > 0 {
+                Thread.sleep(forTimeInterval: delay)
             }
-            try spi.endSyntheticTargetFocus(focusContext)
         }
     }
 

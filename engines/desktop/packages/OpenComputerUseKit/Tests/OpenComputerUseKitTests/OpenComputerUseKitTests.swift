@@ -800,13 +800,10 @@ final class OpenComputerUseKitTests: XCTestCase {
         XCTAssertEqual(windowRelativeFrame(elementFrame: textFieldGlobal, windowBounds: window), textField)
     }
 
-    func testToolDescriptionsMatchOfficialComputerUseSurface() {
+    func testToolDescriptionsMatchBackgroundComputerUseSurface() {
         let tools = Dictionary(uniqueKeysWithValues: ToolDefinitions.all.map { ($0.name, $0) })
 
-        XCTAssertEqual(
-            tools["get_app_state"]?.description,
-            "Start an app use session if needed, then get the state of the app's key window and return a screenshot and accessibility tree. This must be called once per assistant turn before interacting with the app. This tool is part of plugin `Computer Use`."
-        )
+        XCTAssertTrue(tools["get_app_state"]?.description.contains("already-running app") == true)
         XCTAssertTrue(tools["press_key"]?.description.contains("xdotool") == true)
         XCTAssertEqual(
             tools["click"]?.annotations["destructiveHint"] as? Bool,
@@ -826,10 +823,10 @@ final class OpenComputerUseKitTests: XCTestCase {
         )
         XCTAssertEqual(
             ((tools["click"]?.inputSchema["properties"] as? [String: [String: Any]])?["click_method"]?["enum"] as? [String]) ?? [],
-            ["auto", "accessibility", "app_post", "sky_click", "global"]
+            ["auto", "accessibility", "app_post", "sky_click"]
         )
         let dragDescription = tools["drag"]?.description ?? ""
-        XCTAssertTrue(dragDescription.contains("OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS=1"))
+        XCTAssertFalse(dragDescription.contains("ALLOW_GLOBAL"))
         XCTAssertTrue(dragDescription.contains("window moves, text selection, or Finder drag-and-drop"))
         XCTAssertTrue(dragDescription.hasSuffix("This tool is part of plugin `Computer Use`."))
         let getAppStateSchema = tools["get_app_state"]?.inputSchema
@@ -1079,10 +1076,8 @@ final class OpenComputerUseKitTests: XCTestCase {
     }
 
     func testClickDeliveryNotesPointAtVerification() {
-        for note in [clickFocusDeliveredUnverifiedNote, clickRowSelectionDeliveredUnverifiedNote] {
-            XCTAssertTrue(note.contains("get_app_state"))
-            XCTAssertFalse(note.lowercased().contains("permission"))
-        }
+        XCTAssertTrue(clickRowSelectionDeliveredUnverifiedNote.contains("get_app_state"))
+        XCTAssertFalse(clickRowSelectionDeliveredUnverifiedNote.lowercased().contains("permission"))
         let result = appendingResultNote("note", to: ToolCallResult(content: [.text("snapshot"), .text("x")]))
         XCTAssertEqual(result.content.count, 3)
         XCTAssertEqual(result.content.last?.dictionary["text"] as? String, "note")
@@ -1164,20 +1159,6 @@ final class OpenComputerUseKitTests: XCTestCase {
                 bundleIdentifier: "com.electron.lark"
             )
         )
-    }
-
-    func testActivationOnlyClickFallbackRejectsPlainStaticText() {
-        XCTAssertFalse(canUseActivationOnlyClickFallback(role: kAXStaticTextRole as String))
-    }
-
-    func testActivationOnlyClickFallbackKeepsWindowRaisePath() {
-        XCTAssertTrue(canUseActivationOnlyClickFallback(role: kAXWindowRole as String))
-    }
-
-    func testActivationOnlyClickFallbackKeepsSheetRaisePath() {
-        XCTAssertTrue(canUseActivationOnlyClickFallback(role: kAXSheetRole as String))
-        XCTAssertFalse(canUseActivationOnlyClickFallback(role: kAXGroupRole as String))
-        XCTAssertFalse(canUseActivationOnlyClickFallback(role: nil))
     }
 
     func testSnapshotRootsAtFocusedSheet() {
@@ -1794,8 +1775,8 @@ final class OpenComputerUseKitTests: XCTestCase {
         XCTAssertLessThan(callerBlockedMs, 100, "the tool thread must not wait for the animation")
     }
 
-    func testVisualCursorEnvFlagDefaultsToEnabled() {
-        XCTAssertTrue(visualCursorEnabled(environment: [:]))
+    func testVisualCursorEnvFlagDefaultsToDisabled() {
+        XCTAssertFalse(visualCursorEnabled(environment: [:]))
         XCTAssertTrue(visualCursorEnabled(environment: ["OPEN_COMPUTER_USE_VISUAL_CURSOR": "1"]))
         XCTAssertFalse(visualCursorEnabled(environment: ["OPEN_COMPUTER_USE_VISUAL_CURSOR": "0"]))
         XCTAssertFalse(visualCursorEnabled(environment: ["OPEN_COMPUTER_USE_VISUAL_CURSOR": "false"]))
@@ -1809,14 +1790,6 @@ final class OpenComputerUseKitTests: XCTestCase {
         XCTAssertFalse(inputFallbackDebugEnabled(environment: ["OPEN_COMPUTER_USE_DEBUG_INPUT_FALLBACKS": "off"]))
     }
 
-    func testGlobalPointerFallbackFlagDefaultsToDisabled() {
-        XCTAssertFalse(globalPointerFallbacksEnabled(environment: [:]))
-        XCTAssertTrue(globalPointerFallbacksEnabled(environment: ["OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS": "1"]))
-        XCTAssertTrue(globalPointerFallbacksEnabled(environment: ["OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS": "yes"]))
-        XCTAssertFalse(globalPointerFallbacksEnabled(environment: ["OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS": "0"]))
-        XCTAssertFalse(globalPointerFallbacksEnabled(environment: ["OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS": "false"]))
-    }
-
     func testActionReadBackFlagDefaultsToEnabled() {
         XCTAssertTrue(actionReadBackEnabled(environment: [:]))
         XCTAssertTrue(actionReadBackEnabled(environment: ["OPEN_COMPUTER_USE_ACTION_READ_BACK": "1"]))
@@ -1824,63 +1797,36 @@ final class OpenComputerUseKitTests: XCTestCase {
         XCTAssertFalse(actionReadBackEnabled(environment: ["OPEN_COMPUTER_USE_ACTION_READ_BACK": " off "]))
     }
 
-    func testDragStepCountScalesWithDistanceAndClampsToBounds() {
-        XCTAssertEqual(InputSimulation.dragStepCount(from: .zero, to: .zero), 10)
-        XCTAssertEqual(InputSimulation.dragStepCount(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 8, y: 0)), 10)
-        XCTAssertEqual(InputSimulation.dragStepCount(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 200, y: 0)), 50)
-        XCTAssertEqual(InputSimulation.dragStepCount(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 5000, y: 0)), 60)
-    }
-
-    func testNeedsDragEventNumberGatesOnRecentMacOS() {
-        // Older macOS ignores the gesture event number; 26+ needs it (codex#43047).
-        XCTAssertFalse(InputSimulation.needsDragEventNumber(majorVersion: 14))
-        XCTAssertFalse(InputSimulation.needsDragEventNumber(majorVersion: 15))
-        XCTAssertFalse(InputSimulation.needsDragEventNumber(majorVersion: 25))
-        XCTAssertTrue(InputSimulation.needsDragEventNumber(majorVersion: 26))
-        XCTAssertTrue(InputSimulation.needsDragEventNumber(majorVersion: 27))
-    }
-
-    func testDragDeliveryPathFollowsGlobalPointerGate() {
-        XCTAssertEqual(dragDeliveryPath(environment: [:]), .appPost)
-        XCTAssertEqual(dragDeliveryPath(environment: ["OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS": "0"]), .appPost)
-        XCTAssertEqual(dragDeliveryPath(environment: ["OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS": "1"]), .global)
-        XCTAssertEqual(dragDeliveryPath(environment: ["OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS": " True "]), .global)
-    }
-
     func testDragDeliveryNoteExplainsWhyDefaultPathCannotDriveWindowServerDrags() {
-        let appPostNote = dragDeliveryNote(for: .appPost)
+        let appPostNote = dragDeliveryNote
         XCTAssertTrue(appPostNote.hasPrefix("Drag delivered via app_post"))
         XCTAssertTrue(appPostNote.contains("system pointer did not move"))
         XCTAssertTrue(appPostNote.contains("window moves"))
         XCTAssertTrue(appPostNote.contains("text selection"))
         XCTAssertTrue(appPostNote.contains("Finder drag-and-drop"))
-        XCTAssertTrue(appPostNote.contains("OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS=1"))
-
-        let globalNote = dragDeliveryNote(for: .global)
-        XCTAssertTrue(globalNote.hasPrefix("Drag delivered via global pointer path"))
-        XCTAssertTrue(globalNote.contains("real pointer may have moved"))
+        XCTAssertFalse(appPostNote.contains("ALLOW_GLOBAL"))
     }
 
     func testDragDeliveryNoteIsInsertedAfterSnapshotTextAndBeforeScreenshot() {
         let snapshotText = "App=com.example.app (pid 42)\nWindow: \"Example\", App: Example."
         let result = ToolCallResult(content: [.text(snapshotText), .pngImage(Data([0x89, 0x50, 0x4E, 0x47]))])
 
-        let annotated = appendingDragDeliveryNote(to: result, path: .appPost)
+        let annotated = appendingResultNote(dragDeliveryNote, to: result)
 
         XCTAssertEqual(annotated.primaryText, snapshotText)
         XCTAssertEqual(annotated.content.count, 3)
         XCTAssertEqual(annotated.content[1].dictionary["type"] as? String, "text")
-        XCTAssertEqual(annotated.content[1].dictionary["text"] as? String, dragDeliveryNote(for: .appPost))
+        XCTAssertEqual(annotated.content[1].dictionary["text"] as? String, dragDeliveryNote)
         XCTAssertEqual(annotated.content[2].dictionary["type"] as? String, "image")
         XCTAssertFalse(annotated.isError)
     }
 
     func testDragDeliveryNoteIsAppendedWhenResultHasNoScreenshot() {
-        let annotated = appendingDragDeliveryNote(to: .text("App=com.example.app (pid 42)"), path: .global)
+        let annotated = appendingResultNote(dragDeliveryNote, to: .text("App=com.example.app (pid 42)"))
 
         XCTAssertEqual(annotated.primaryText, "App=com.example.app (pid 42)")
         XCTAssertEqual(annotated.content.count, 2)
-        XCTAssertEqual(annotated.content[1].dictionary["text"] as? String, dragDeliveryNote(for: .global))
+        XCTAssertEqual(annotated.content[1].dictionary["text"] as? String, dragDeliveryNote)
     }
 
     func testClickMethodDefaultsToAutoAndNormalizesExplicitValues() throws {
@@ -1889,18 +1835,7 @@ final class OpenComputerUseKitTests: XCTestCase {
         XCTAssertEqual(try parseClickMethod("Accessibility"), .accessibility)
         XCTAssertEqual(try parseClickMethod(" APP_POST "), .appPost)
         XCTAssertEqual(try parseClickMethod(" SKY_CLICK "), .skyClick)
-        XCTAssertEqual(try parseClickMethod("GLOBAL"), .global)
-    }
-
-    func testOnlySkyClickUsesReadOnlyActionSnapshotRefresh() {
-        XCTAssertEqual(clickActionSnapshotRecoveryPolicy(for: .skyClick), .readOnly)
-
-        for method in ClickMethod.allCases where method != .skyClick {
-            XCTAssertEqual(
-                clickActionSnapshotRecoveryPolicy(for: method),
-                .allowActivation
-            )
-        }
+        XCTAssertThrowsError(try parseClickMethod("GLOBAL"))
     }
 
     func testFixtureStateFocusProbeFieldsRemainBackwardCompatible() throws {
@@ -1929,7 +1864,7 @@ final class OpenComputerUseKitTests: XCTestCase {
             XCTAssertThrowsError(try parseClickMethod(value)) { error in
                 XCTAssertEqual(
                     (error as? ComputerUseError)?.errorDescription,
-                    "Invalid click_method '\(value)'. Expected one of: auto, accessibility, app_post, sky_click, global"
+                    "Invalid click_method '\(value)'. Expected one of: auto, accessibility, app_post, sky_click"
                 )
             }
         }
@@ -1937,7 +1872,7 @@ final class OpenComputerUseKitTests: XCTestCase {
 
     func testAccessibilityClickMethodRequiresElementIndex() {
         XCTAssertThrowsError(
-            try validateClickMethod(.accessibility, hasElementIndex: false, environment: [:])
+            try validateClickMethod(.accessibility, hasElementIndex: false)
         ) { error in
             XCTAssertEqual(
                 (error as? ComputerUseError)?.errorDescription,
@@ -1946,26 +1881,7 @@ final class OpenComputerUseKitTests: XCTestCase {
         }
 
         XCTAssertNoThrow(
-            try validateClickMethod(.accessibility, hasElementIndex: true, environment: [:])
-        )
-    }
-
-    func testGlobalClickMethodRequiresExplicitPointerAuthorization() {
-        XCTAssertThrowsError(
-            try validateClickMethod(.global, hasElementIndex: false, environment: [:])
-        ) { error in
-            XCTAssertEqual(
-                (error as? ComputerUseError)?.errorDescription,
-                "click_method 'global' requires OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS=1 because it may move the system pointer and change foreground focus"
-            )
-        }
-
-        XCTAssertNoThrow(
-            try validateClickMethod(
-                .global,
-                hasElementIndex: false,
-                environment: ["OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS": "1"]
-            )
+            try validateClickMethod(.accessibility, hasElementIndex: true)
         )
     }
 
@@ -2063,55 +1979,6 @@ final class OpenComputerUseKitTests: XCTestCase {
         )
     }
 
-    func testSkyLightActivationRecordEncodesWindowAndFocusState() {
-        let focused = skyLightActivationRecord(windowID: 0x1234_5678, focused: true)
-        XCTAssertEqual(focused.count, 0xF8)
-        XCTAssertEqual(focused[0x04], 0xF8)
-        XCTAssertEqual(focused[0x08], 0x0D)
-        XCTAssertEqual(Array(focused[0x3C...0x3F]), [0x78, 0x56, 0x34, 0x12])
-        XCTAssertEqual(focused[0x8A], 0x01)
-
-        let defocused = skyLightActivationRecord(windowID: 42, focused: false)
-        XCTAssertEqual(defocused[0x8A], 0x02)
-    }
-
-    func testSkyLightSyntheticFocusPlanOnlyAddressesTarget() {
-        let targetPSN = [UInt8](repeating: 7, count: 8)
-        let plan = skyLightSyntheticTargetFocusPlan(
-            targetPSN: targetPSN,
-            targetWindowID: 321
-        )
-
-        XCTAssertEqual(
-            plan,
-            SkyLightSyntheticFocusPlan(
-                activateTarget: SkyLightActivationCommand(
-                    psn: targetPSN,
-                    windowID: 321,
-                    focused: true
-                ),
-                deactivateTarget: SkyLightActivationCommand(
-                    psn: targetPSN,
-                    windowID: 321,
-                    focused: false
-                )
-            )
-        )
-    }
-
-    func testSkyLightKeyWindowRecordsFollowYabaiLayout() {
-        let records = skyLightKeyWindowRecords(windowID: 0x1234_5678)
-        XCTAssertEqual(records.map(\.count), [0xF8, 0xF8])
-        XCTAssertEqual(records.map { $0[0x08] }, [0x01, 0x02])
-        for record in records {
-            XCTAssertEqual(record[0x04], 0xF8)
-            XCTAssertEqual(record[0x3A], 0x10)
-            XCTAssertEqual(Array(record[0x3C...0x3F]), [0x78, 0x56, 0x34, 0x12])
-            XCTAssertEqual(Array(record[0x20..<0x30]), [UInt8](repeating: 0xFF, count: 0x10))
-            XCTAssertEqual(record[0x8A], 0, "key-window records must not carry the activation focus marker")
-        }
-    }
-
     func testSkyMenuKeyEquivalentOnlyCoversCommandCharacterChords() throws {
         XCTAssertEqual(
             skyMenuKeyEquivalent(for: try KeyPressParser.parse("cmd+a")),
@@ -2176,17 +2043,15 @@ final class OpenComputerUseKitTests: XCTestCase {
         XCTAssertEqual(huge, CGPoint(x: 1512, y: 0), "oversized windows are pinned to the display origin")
         XCTAssertTrue(display.contains(huge))
         for name in ["get_app_state"] {
-            let tool = ToolDefinitions.configured(virtualDisplayEnabled: true).first { $0.name == name }
+            let tool = ToolDefinitions.all.first { $0.name == name }
             let properties = tool?.inputSchema["properties"] as? [String: Any]
-            XCTAssertEqual((properties?["window_placement"] as? [String: Any])?["enum"] as? [String], ["keep", "agent_display", "restore"])
+            XCTAssertNil(properties?["window_placement"])
         }
     }
 
     func testBackgroundInputTimingDefaultsKeepCompatibilityMargins() {
         XCTAssertEqual(InputTiming.typeChunkDelayDefaultMilliseconds, 20)
         XCTAssertEqual(InputTiming.pressKeySettleDefaultMilliseconds, 100)
-        XCTAssertEqual(SkyKeyboardDispatcher.keyWindowFallbackSettleDefaultMilliseconds, 10)
-        XCTAssertEqual(SkyKeyboardDispatcher.releaseSettleDefaultMilliseconds, 10)
         XCTAssertEqual(
             InputTiming.milliseconds("OCU_TEST_TIMING", default: 20, environment: [:]),
             0.020,
@@ -2288,8 +2153,6 @@ final class OpenComputerUseKitTests: XCTestCase {
                 "Invalid key_method 'global'. Expected one of: auto, sky_key"
             )
         }
-        XCTAssertEqual(keyActionSnapshotRecoveryPolicy(for: .skyKey), .readOnly)
-        XCTAssertEqual(keyActionSnapshotRecoveryPolicy(for: .auto), .allowActivation)
     }
 
     func testKeyboardToolSchemasExposeKeyMethod() {

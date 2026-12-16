@@ -68,7 +68,7 @@ final class OcclusionKeepAliveLiveTests: XCTestCase {
         // Chrome is visible: this snapshot must see web content and pin the window.
         _ = runningChrome.activate(options: [.activateAllWindows])
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
-        let visibleSnapshot = try SnapshotBuilder.build(for: descriptor, recoveryPolicy: .readOnly)
+        let visibleSnapshot = try SnapshotBuilder.build(for: descriptor)
 
         XCTAssertTrue(visibleSnapshot.treeLines.contains { $0.contains("sky probe") }, "visible snapshot must include the web content")
         XCTAssertTrue(WindowOcclusionKeepAlive.shared.isPinned(windowID: window.id), "the visible window must be pinned")
@@ -87,7 +87,7 @@ final class OcclusionKeepAliveLiveTests: XCTestCase {
         let pageTitle = try waitForWindow(pid: window.pid, nameContaining: "ocu-occlusion-", onScreenOnly: false).name
         XCTAssertTrue(pageTitle.hasSuffix("vis=visible"), "Chrome must still consider the covered page visible, got \(pageTitle)")
 
-        let coveredSnapshot = try SnapshotBuilder.build(for: descriptor, recoveryPolicy: .readOnly)
+        let coveredSnapshot = try SnapshotBuilder.build(for: descriptor)
 
         XCTAssertTrue(coveredSnapshot.treeLines.contains { $0.contains("sky probe") }, "covered snapshot must still include the web content")
         XCTAssertFalse(coveredSnapshot.treeLines.contains { $0.hasPrefix("Note: this window is covered") })

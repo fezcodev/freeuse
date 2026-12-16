@@ -46,10 +46,10 @@ final class AppMatrixLiveTests: XCTestCase {
                 try SkyKeyboardDispatcher.typeText(target: target, text: marker, spi: spi)
                 let ms = Int((TimingLog.now() - c0) * 1000)
                 Thread.sleep(forTimeInterval: 0.3)
-                let inTree = (try? SnapshotBuilder.build(for: descriptor, recoveryPolicy: .readOnly))?.treeLines.contains { $0.contains(marker) } ?? false
+                let inTree = (try? SnapshotBuilder.build(for: descriptor))?.treeLines.contains { $0.contains(marker) } ?? false
                 for _ in 0..<marker.count { try SkyKeyboardDispatcher.pressKey(target: target, key: "backspace", spi: spi) }
                 Thread.sleep(forTimeInterval: 0.2)
-                let cleared = !((try? SnapshotBuilder.build(for: descriptor, recoveryPolicy: .readOnly))?.treeLines.contains { $0.contains(marker) } ?? true)
+                let cleared = !((try? SnapshotBuilder.build(for: descriptor))?.treeLines.contains { $0.contains(marker) } ?? true)
                 return "field=\(field.role ?? "?")#\(field.index) click+type \(ms)ms typed=\(inTree) cleared=\(cleared)"
             } catch {
                 return "input FAILED: \(short(error))"
@@ -72,7 +72,7 @@ final class AppMatrixLiveTests: XCTestCase {
             let t0 = TimingLog.now()
             let snapshot: AppSnapshot
             do {
-                snapshot = try SnapshotBuilder.build(for: descriptor, recoveryPolicy: .readOnly)
+                snapshot = try SnapshotBuilder.build(for: descriptor)
             } catch {
                 rows.append(row(name, engine, "snapshot FAILED: \(short(error))"))
                 continue
@@ -100,14 +100,14 @@ final class AppMatrixLiveTests: XCTestCase {
                     _ = try AgentDisplay.shared.park(windowID: windowID, pid: app.processIdentifier, window: windowElement)
                     let parkMs = Int((TimingLog.now() - p0) * 1000)
                     let s0 = TimingLog.now()
-                    let parkedSnapshot = try SnapshotBuilder.build(for: descriptor, recoveryPolicy: .readOnly)
+                    let parkedSnapshot = try SnapshotBuilder.build(for: descriptor)
                     let parkedMs = Int((TimingLog.now() - s0) * 1000)
                     let parkedWeb = parkedSnapshot.treeLines.contains { $0.contains("HTML content") }
                     let onDisplay = AgentDisplay.shared.displayBounds.map { $0.contains(CGPoint(x: (parkedSnapshot.windowBounds?.minX ?? -1) + 1, y: (parkedSnapshot.windowBounds?.minY ?? -1) + 1)) } ?? false
                     var parkDetail = "PARK \(parkMs)ms onDisplay=\(onDisplay) snapshot \(parkedMs)ms nodes=\(parkedSnapshot.elements.count) web=\(parkedWeb) shot=\(parkedSnapshot.screenshotData?.count ?? 0)B; " + inputRound(parkedSnapshot, descriptor, app.processIdentifier)
                     let r0 = TimingLog.now()
                     try AgentDisplay.shared.restore(windowID: windowID)
-                    let restoredBounds = (try? SnapshotBuilder.build(for: descriptor, recoveryPolicy: .readOnly))?.windowBounds
+                    let restoredBounds = (try? SnapshotBuilder.build(for: descriptor))?.windowBounds
                     parkDetail += "; RESTORE \(Int((TimingLog.now() - r0) * 1000))ms back=\(restoredBounds.map { abs($0.minX - bounds.minX) < 2 && abs($0.minY - bounds.minY) < 2 } ?? false)"
                     rows.append(row(name, engine, detail + "; " + parkDetail))
                 } catch {
@@ -145,11 +145,11 @@ final class AppMatrixLiveTests: XCTestCase {
                 AXUIElementCopyAttributeValue(field.element!, kAXValueAttribute as CFString, &value)
                 let inField = ((value as? String) ?? "").contains(marker)
                 // Some search bars open an overlay: look for the marker anywhere in a fresh tree.
-                let afterSnapshot = try? SnapshotBuilder.build(for: descriptor, recoveryPolicy: .readOnly)
+                let afterSnapshot = try? SnapshotBuilder.build(for: descriptor)
                 let inTree = afterSnapshot?.treeLines.contains { $0.contains(marker) } ?? false
                 for _ in 0..<marker.count { try SkyKeyboardDispatcher.pressKey(target: target, key: "backspace", spi: spi) }
                 Thread.sleep(forTimeInterval: 0.2)
-                let clearedSnapshot = try? SnapshotBuilder.build(for: descriptor, recoveryPolicy: .readOnly)
+                let clearedSnapshot = try? SnapshotBuilder.build(for: descriptor)
                 let cleared = !(clearedSnapshot?.treeLines.contains { $0.contains(marker) } ?? true)
                 detail += "; field=\(field.role ?? "?")#\(field.index) click+type \(Int((TimingLog.now() - c0) * 1000))ms (type \(kMs)ms) typedInField=\(inField) typedInTree=\(inTree) cleared=\(cleared)"
             } catch {

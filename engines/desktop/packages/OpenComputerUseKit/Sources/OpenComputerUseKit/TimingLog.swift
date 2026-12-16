@@ -43,14 +43,7 @@ enum InputTiming {
         return max(0, ms) / 1000
     }
 
-    // Benchmark on macOS 27 (30-50 cycles each, covered Chrome, exact-once
-    // clicks): focus settle 0 ms and click scale 0.05 still pass; click scale 0
-    // fails every click and poisons the next key cycle. Defaults keep a 2x
-    // margin over the passing minimum. Focus records and CGEvents travel
-    // different channels, which is why a small gap between them stays.
-    /// Gap after a synthetic focus / defocus record (sky_click and sky_key). Was 40 ms.
-    static let focusRecordSettle = milliseconds("OPEN_COMPUTER_USE_FOCUS_RECORD_SETTLE_MS", default: 10)
-    /// Multiplier for the sky_click recipe gaps (move/primer/click pairs) and the renderer settle. Was 1.
+    /// Multiplier for the sky_click recipe gaps (move/primer/click pairs).
     static let skyClickDelayScale: Double = {
         guard let raw = ProcessInfo.processInfo.environment["OPEN_COMPUTER_USE_SKY_CLICK_DELAY_SCALE"], let scale = Double(raw) else { return 0.2 }
         return max(0, scale)
