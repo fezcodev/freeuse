@@ -5,6 +5,7 @@ const WEBMCP_ENABLED_KEY = "OPEN_BROWSER_USE_WEBMCP_ENABLED";
 const RECONNECT_ALARM_NAME = "open-browser-use-native-reconnect";
 const HEARTBEAT_ALARM_NAME = "open-browser-use-heartbeat";
 const DEFAULT_CDP_TIMEOUT_MS = 10_000;
+const MAX_CDP_TIMEOUT_MS = 20_000;
 const DEFAULT_WEBMCP_TIMEOUT_MS = 10_000;
 const DEFAULT_WEBMCP_LIST_TIMEOUT_MS = 5_000;
 const WEBMCP_TIMEOUT_GRACE_MS = 1_500;
@@ -306,6 +307,7 @@ class BrowserBackend {
     this.webMcpGate = webMcpGate;
     this.attachedTabs = new Set();
     this.activeTabsBySession = new Map();
+    this.liveSessionIds = new Set();
     this.cursorByTabId = new Map();
     this.autoCursorTimestampsByTabId = new Map();
     this.downloadFilenamesById = new Map();
@@ -443,12 +445,68 @@ class BrowserBackend {
     if (typeof tab.groupId === "number" && tab.groupId !== -1) {
       const owner = await this.store.findSessionByGroup(tab.groupId);
       if (owner && owner.sessionId !== session.sessionId) {
-        throw new Error(`Tab ${tabId} is already part of browser session ${owner.sessionId}`);
+        const ownerHandoffs = Array.isArray(owner.session.handoffTabIds)
+          ? owner.session.handoffTabIds
+          : [];
+        const isOwnerActive =
+          this.attachedTabs.has(tabId) ||
+          (this.liveSessionIds.has(owner.sessionId) &&
+            this.activeTabsBySession.has(owner.sessionId) &&
+            !ownerHandoffs.includes(tabId));
+        if (isOwnerActive) {
+          throw new Error(`Tab ${tabId} is already part of browser session ${owner.sessionId}`);
+        }
+        // Reclaim orphaned, dead-session, or finalized handoff tabs cleanly.
+        delete owner.session.tabOrigins[String(tabId)];
+        if (Array.isArray(owner.session.handoffTabIds)) {
+          owner.session.handoffTabIds = owner.session.handoffTabIds.filter((id) => id !== tabId);
+        }
+        if (owner.session.activeTabId === tabId) {
+          owner.session.activeTabId = null;
+        }
+        if (this.activeTabsBySession.get(owner.sessionId) === tabId) {
+          this.activeTabsBySession.delete(owner.sessionId);
+        }
+        this.cursorByTabId.delete(tabId);
+        this.autoCursorTimestampsByTabId.delete(tabId);
+        if (Object.keys(owner.session.tabOrigins).length === 0) {
+          this.liveSessionIds.delete(owner.sessionId);
+          await this.store.removeSession(owner.sessionId);
+        } else {
+          await this.store.save();
+        }
       }
     }
     await this.ensureSessionGroup(session.sessionId, tab.id, "user");
     await this.setSessionActiveTab(session.sessionId, tab.id);
     return { ...toBrowserTab(tab), active: true };
+  }
+
+  async closeTab(params) {
+    const session = await this.requireSession(params);
+    await this.requireSessionTab(params, "closeTab");
+    const tabId = requireTabId(params, "closeTab");
+    await this.detachTab(tabId);
+    await chrome.tabs.remove(tabId);
+    const sessionState = await this.store.getSession(session.sessionId);
+    delete sessionState.tabOrigins[String(tabId)];
+    if (Array.isArray(sessionState.handoffTabIds)) {
+      sessionState.handoffTabIds = sessionState.handoffTabIds.filter((id) => id !== tabId);
+    }
+    const remaining = await this.getSessionTabs(session.sessionId);
+    const nextTab = remaining.find((tab) => hasTabId(tab) && tab.id !== tabId) ?? null;
+    if (nextTab) {
+      if (sessionState.activeTabId === tabId) {
+        sessionState.activeTabId = nextTab.id;
+        this.activeTabsBySession.set(session.sessionId, nextTab.id);
+      }
+      await this.store.save();
+    } else {
+      this.activeTabsBySession.delete(session.sessionId);
+      this.liveSessionIds.delete(session.sessionId);
+      await this.store.removeSession(session.sessionId);
+    }
+    return { closed: true, tabId };
   }
 
   async finalizeTabs(params) {
@@ -528,6 +586,7 @@ class BrowserBackend {
       this.autoCursorTimestampsByTabId.delete(tabId);
     }
     if (handoffTabs.length > 0) {
+      sessionState.handoffTabIds = [...handoffTabs];
       sessionState.activeTabId = handoffTabs.includes(sessionState.activeTabId)
         ? sessionState.activeTabId
         : handoffTabs[0];
@@ -535,6 +594,7 @@ class BrowserBackend {
       await this.store.save();
     } else {
       this.activeTabsBySession.delete(session.sessionId);
+      this.liveSessionIds.delete(session.sessionId);
       await this.store.removeSession(session.sessionId);
     }
     for (const tabId of [...userTabsToRelease, ...deliverableTabs]) {
@@ -589,7 +649,7 @@ class BrowserBackend {
     }
     const timeoutMs =
       typeof params.timeoutMs === "number" && params.timeoutMs > 0
-        ? params.timeoutMs
+        ? Math.min(params.timeoutMs, MAX_CDP_TIMEOUT_MS)
         : DEFAULT_CDP_TIMEOUT_MS;
     return await withTimeout(timeoutMs, async () => {
       if (params.method === "Target.getTargets") {
@@ -1022,6 +1082,7 @@ class BrowserBackend {
     const tabs = await this.getSessionTabs(session.sessionId);
     await this.detachMany(tabs.filter(hasTabId).map((tab) => tab.id));
     this.activeTabsBySession.delete(session.sessionId);
+    this.liveSessionIds.delete(session.sessionId);
     for (const tab of tabs) {
       if (hasTabId(tab)) {
         this.cursorByTabId.delete(tab.id);
@@ -1257,6 +1318,9 @@ class BrowserBackend {
   async setSessionActiveTab(sessionId, tabId) {
     const session = await this.store.getSession(sessionId);
     session.activeTabId = tabId;
+    if (Array.isArray(session.handoffTabIds)) {
+      session.handoffTabIds = session.handoffTabIds.filter((id) => id !== tabId);
+    }
     this.activeTabsBySession.set(sessionId, tabId);
     await this.store.save();
     await this.publishCursorState(tabId);
@@ -1288,6 +1352,7 @@ class BrowserBackend {
       throw new Error("Missing required browser turn_id");
     }
     await this.store.getSession(params.session_id);
+    this.liveSessionIds.add(params.session_id);
     return { sessionId: params.session_id, turnId: params.turn_id };
   }
 

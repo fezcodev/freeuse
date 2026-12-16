@@ -4,6 +4,48 @@ import { setAllowlist } from "./config.mjs";
 import { NAME, log } from "./common.mjs";
 import { obuChild, ocuChild } from "./engines/native.mjs";
 
+const FOCUS_STEALING_CDP_METHODS = new Set(["page.bringtofront", "target.activatetarget"]);
+
+function findBlockedCdpInScript(script) {
+  if (typeof script !== "string") return null;
+  for (const rawLine of script.split("\n")) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const match = /\b(page\.bringtofront|target\.activatetarget)\b/i.exec(line);
+    if (match) return match[1];
+  }
+  return null;
+}
+
+export function checkBackgroundOnly(backgroundOnly, kind, name, args) {
+  if (!backgroundOnly) return;
+  if (kind === "tabs" && backgroundOnly.browser) {
+    if (name === "cdp" && typeof args.method === "string" && FOCUS_STEALING_CDP_METHODS.has(args.method.trim().toLowerCase())) {
+      throw new BadInput(`Refused by backgroundOnly.browser: ${args.method} steals browser focus`);
+    }
+    if (
+      name === "call" &&
+      typeof args.method === "string" &&
+      args.method.trim().toLowerCase() === "executecdp" &&
+      typeof args.params?.method === "string" &&
+      FOCUS_STEALING_CDP_METHODS.has(args.params.method.trim().toLowerCase())
+    ) {
+      throw new BadInput(`Refused by backgroundOnly.browser: ${args.params.method} steals browser focus`);
+    }
+    if (name === "run_action_plan") {
+      const blocked = findBlockedCdpInScript(args.script);
+      if (blocked) {
+        throw new BadInput(`Refused by backgroundOnly.browser: ${blocked} steals browser focus`);
+      }
+    }
+  }
+  if (kind === "apps" && backgroundOnly.desktop) {
+    if (typeof args.click_method === "string" && args.click_method.trim().toLowerCase() === "global") {
+      throw new BadInput('Refused by backgroundOnly.desktop: click_method "global" moves the pointer and steals focus');
+    }
+  }
+}
+
 export class BadInput extends Error {}
 export const textResult = (text, isError = false) => ({ content: [{ type: "text", text }], isError });
 
@@ -62,6 +104,7 @@ export class Session {
     catch { throw new BadInput("Cannot read live settings; access paused until the config is valid"); }
     if (p.revision !== this.policy?.revision) {
       setAllowlist(this.cfg, p.allow);
+      if (p.backgroundOnly) this.cfg.backgroundOnly = p.backgroundOnly;
       this.policy = p;
     }
     this.pendingDesktop = p.cursorOverride !== this.cfg.ocuVisualCursor || p.displayOverride !== this.cfg.ocuVirtualDisplay;
@@ -244,6 +287,7 @@ export class Session {
         this.endAfterCalls = null;
       }
       const a = args && typeof args === "object" && !Array.isArray(args) ? args : {};
+      checkBackgroundOnly(this.cfg.backgroundOnly, entry.kind, name, a);
       const c = await this.engine(entry.kind);
       if (entry.kind === "tabs") return await c.call(name, a);
       if (name === "list_apps") {

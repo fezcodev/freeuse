@@ -31,7 +31,13 @@ export const findObu = (cfg = {}) => (cfg.obuCommand ? expand(cfg.obuCommand) : 
 export const obuChild = (cfg, label, sessionId) => new McpChild({
   name: "open-browser-use",
   command: findObu(cfg),
-  args: ["mcp", "--session-id", sessionId, ...(cfg.obuSocket ? ["--socket", expand(cfg.obuSocket)] : [])],
+  args: [
+    "mcp",
+    "--session-id",
+    sessionId,
+    ...(cfg.obuSocket ? ["--socket", expand(cfg.obuSocket)] : []),
+    ...(cfg.autoFocusEmulation ? ["--auto-focus-emulation"] : []),
+  ],
   label,
   missing: 'open-browser-use not found; run "computer-use-bridge setup" or set obuCommand in the config',
 });

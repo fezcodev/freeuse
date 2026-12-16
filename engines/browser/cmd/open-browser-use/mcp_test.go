@@ -54,10 +54,127 @@ func TestMCPInitializeAndListTools(t *testing.T) {
 			t.Fatalf("expected tool %q to include inputSchema, got %#v", name, tool)
 		}
 	}
-	for _, name := range []string{"user_tabs", "open_tab", "cdp", "run_action_plan"} {
+	for _, name := range []string{"user_tabs", "open_tab", "close_tab", "cdp", "run_action_plan"} {
 		if !names[name] {
 			t.Fatalf("expected MCP tools to include %q, got %#v", name, names)
 		}
+	}
+}
+
+func TestMCPCloseTabTimeoutAndAutoFocus(t *testing.T) {
+	socketDir, err := os.MkdirTemp("/tmp", "obu-mcp-rel-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(socketDir)
+	socketPath := filepath.Join(socketDir, "browser.sock")
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	var recorded []map[string]any
+	serverDone := make(chan error, 1)
+	go func() {
+		defer func() { serverDone <- nil }()
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			var request map[string]any
+			if err := wire.ReadJSON(conn, &request); err != nil {
+				_ = conn.Close()
+				return
+			}
+			recorded = append(recorded, request)
+			method, _ := request["method"].(string)
+			var result any = map[string]any{"ok": true}
+			switch method {
+			case "createTab":
+				result = map[string]any{"id": 55, "url": "about:blank"}
+			case "claimUserTab":
+				result = map[string]any{"id": 77, "url": "https://example.com"}
+			case "closeTab":
+				result = map[string]any{"closed": true, "tabId": 77}
+			}
+			_ = wire.WriteJSON(conn, map[string]any{
+				"jsonrpc": "2.0",
+				"id":      request["id"],
+				"result":  result,
+			})
+			_ = conn.Close()
+		}
+	}()
+
+	server := newMCPServer(socketOptions{
+		socketPath:         socketPath,
+		timeout:            time.Second,
+		autoFocusEmulation: true,
+	})
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"open_tab","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cdp","arguments":{"method":"Runtime.evaluate","params":{"expression":"1+1"},"timeout_ms":15000}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"cdp","arguments":{"method":"Runtime.evaluate","params":{"expression":"1+1"},"timeout_ms":25000}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"claim_tab","arguments":{"tab_id":77}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"close_tab","arguments":{}}}`,
+		"",
+	}, "\n")
+	var output bytes.Buffer
+	if err := server.serve(strings.NewReader(input), &output); err != nil {
+		t.Fatal(err)
+	}
+	_ = listener.Close()
+	<-serverDone
+
+	responses := decodeMCPResponses(t, output.Bytes())
+	if len(responses) != 5 {
+		t.Fatalf("expected 5 responses, got %d", len(responses))
+	}
+	// id=3 (timeout_ms: 25000 > 20000) must fail validation
+	res3, _ := responses[2]["result"].(map[string]any)
+	if res3["isError"] != true {
+		t.Fatalf("expected timeout_ms=25000 to return tool error, got %#v", res3)
+	}
+
+	var sawOpenFocus, sawClaimFocus, sawTimeout15000, sawCloseTab bool
+	for _, req := range recorded {
+		method, _ := req["method"].(string)
+		params, _ := req["params"].(map[string]any)
+		if method == "executeCdp" {
+			cdpMethod, _ := params["method"].(string)
+			target, _ := params["target"].(map[string]any)
+			tabID, _ := numberAsInt(target["tabId"])
+			if cdpMethod == "Emulation.setFocusEmulationEnabled" && tabID == 55 {
+				sawOpenFocus = true
+			}
+			if cdpMethod == "Emulation.setFocusEmulationEnabled" && tabID == 77 {
+				sawClaimFocus = true
+			}
+			if cdpMethod == "Runtime.evaluate" {
+				if ms, ok := numberAsInt(params["timeoutMs"]); ok && ms == 15000 {
+					sawTimeout15000 = true
+				}
+			}
+		}
+		if method == "closeTab" {
+			if tabID, ok := numberAsInt(params["tabId"]); ok && tabID == 77 {
+				sawCloseTab = true
+			}
+		}
+	}
+	if !sawOpenFocus {
+		t.Fatalf("expected auto focus emulation on open_tab (tab 55), recorded=%#v", recorded)
+	}
+	if !sawClaimFocus {
+		t.Fatalf("expected auto focus emulation on claim_tab (tab 77), recorded=%#v", recorded)
+	}
+	if !sawTimeout15000 {
+		t.Fatalf("expected timeoutMs=15000 forwarded on executeCdp, recorded=%#v", recorded)
+	}
+	if !sawCloseTab {
+		t.Fatalf("expected closeTab on current tab 77, recorded=%#v", recorded)
 	}
 }
 

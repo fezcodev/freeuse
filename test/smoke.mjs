@@ -34,7 +34,7 @@ test('FreeUse serves the exact local browser catalog and honors live pause', asy
   const server = await start(t, process.execPath, [cli, 'mcp', '--config', file]);
   assert.equal(server.version, version);
   assert.deepEqual(browser.tools.map(tool => tool.name).sort(), [
-    'ping', 'info', 'tabs', 'user_tabs', 'history', 'open_tab', 'claim_tab', 'navigate', 'wait_load',
+    'ping', 'info', 'tabs', 'user_tabs', 'history', 'open_tab', 'claim_tab', 'close_tab', 'navigate', 'wait_load',
     'page_info', 'cdp', 'move_mouse', 'wait_file_chooser', 'set_file_chooser_files', 'finalize_tabs',
     'name_session', 'turn_ended', 'call', 'run_action_plan',
   ].sort());
