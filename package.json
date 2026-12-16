@@ -1,0 +1,35 @@
+{
+  "name": "freeuse",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "description": "Local and remote computer and browser control for AI agents.",
+  "license": "MIT",
+  "repository": "github:fezcodev/freeuse",
+  "type": "module",
+  "bin": {
+    "freeuse": "bin/freeuse.mjs"
+  },
+  "files": [
+    "bin/freeuse.mjs",
+    ".build/open-browser-use",
+    ".build/open-computer-use",
+    "examples/browser.json",
+    "packages/bridge/src",
+    "packages/bridge/package.json",
+    "packages/bridge/LICENSE",
+    "engines/browser/LICENSE",
+    "engines/desktop/LICENSE",
+    "engines/desktop/THIRD_PARTY_NOTICES.md",
+    "UPSTREAM.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "make build",
+    "prepack": "npm run build",
+    "test": "node --test test/*.test.mjs && npm --prefix packages/bridge test && node --test engines/browser/apps/chrome-extension/*.test.mjs",
+    "test:native": "make test-native",
+    "test:smoke": "node --test test/smoke.mjs"
+  }
+}

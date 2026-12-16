@@ -687,4 +687,3 @@ createInterface({ input: process.stdin }).on("line", (l) => {
     rmSync(dir, { recursive: true, force: true });
   }
 }
-

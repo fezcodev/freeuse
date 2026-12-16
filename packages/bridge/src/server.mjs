@@ -8,7 +8,9 @@ import { Session, textResult } from "./session.mjs";
 
 // ---------- MCP server side ----------
 
-export async function handle(session, msg) {
+const bridgeInfo = { name: NAME, version: VERSION };
+
+export async function handle(session, msg, serverInfo = bridgeInfo) {
   const { id, method, params } = msg;
   if (id === undefined && method === "notifications/turn-ended") session.turnEnded("client");
   if (id === undefined || !method) return null; // notifications and stray responses
@@ -21,7 +23,7 @@ export async function handle(session, msg) {
         return ok({
           protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[1],
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: NAME, version: VERSION },
+          serverInfo,
           instructions: await session.instructions(),
         });
       }
@@ -36,14 +38,14 @@ export async function handle(session, msg) {
   }
 }
 
-export function runStdio(cfg) {
+export function runStdio(cfg, serverInfo = bridgeInfo) {
   const session = new Session(cfg, "stdio");
   const out = (m) => process.stdout.write(JSON.stringify(m) + "\n");
   const rl = createInterface({ input: process.stdin });
   rl.on("line", async (line) => {
     let msg;
     try { msg = JSON.parse(line); } catch { return out({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }); }
-    const res = await handle(session, msg);
+    const res = await handle(session, msg, serverInfo);
     if (res) out(res);
   });
   let closing = false;
@@ -133,7 +135,7 @@ export async function readBody(req, limit = 1_000_000) {
   return size > limit ? null : Buffer.concat(chunks).toString("utf8");
 }
 
-export function runHttp(cfg) {
+export function runHttp(cfg, serverInfo = bridgeInfo) {
   const token = Buffer.from(readFileSync(expand(cfg.tokenFile), "utf8").trim());
   if (token.length < 32) throw new Error("token must be at least 32 characters");
   const sessions = new Map();
@@ -165,7 +167,7 @@ export function runHttp(cfg) {
     const url = new URL(req.url, "http://x");
     if (url.pathname === "/healthz" && req.method === "GET") {
       // Tunneled requests also look local. Never expose usage or tunnel details without the token.
-      const info = { ok: true, version: VERSION };
+      const info = { ok: true, version: serverInfo.version };
       if (authorized(req)) {
         let calls = 0, recent = false;
         const cutoff = Date.now() - 4000;
@@ -218,7 +220,7 @@ export function runHttp(cfg) {
     session.lastUsed = Date.now();
     session.inFlight = (session.inFlight ?? 0) + 1;
     try {
-      const out = await handle(session, msg);
+      const out = await handle(session, msg, serverInfo);
       if (!out) return reply(res, 202, undefined, headers);
       return reply(res, 200, out, headers);
     } finally {

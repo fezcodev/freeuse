@@ -1,0 +1,9 @@
+node_modules/
+*.tgz
+.build/
+.swiftpm/
+.DS_Store
+__pycache__/
+.env
+.env.*
+/config.json
