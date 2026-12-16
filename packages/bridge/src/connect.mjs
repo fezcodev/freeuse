@@ -97,7 +97,7 @@ async function checkHealth(url, token) {
 
 export async function connect(opts) {
   const dest = opts.host;
-  if (!dest || !/^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,252}$/.test(dest)) throw new Error("connect needs an SSH destination, e.g. connect pikachu or connect me@my-mac");
+  if (!dest || !/^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,252}$/.test(dest)) throw new Error("connect needs an SSH destination, e.g. connect devbox or connect me@my-mac");
   if (opts.httpsUrl !== undefined) {
     if (opts.tunnelName !== undefined) throw new Error("choose either --https-url or --tunnel-name");
     checkServeUrl(opts.httpsUrl);

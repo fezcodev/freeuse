@@ -7,3 +7,7 @@ __pycache__/
 .env
 .env.*
 /config.json
+
+# Private development lab (directory or local symlink)
+/lab
+/benchmarks

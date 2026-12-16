@@ -381,8 +381,8 @@ setInterval(() => {}, 1000);
   assert(o.apps === "open-computer-use" && o.allow === "com.hnc.Discord" && o.tabs === "chrome" && o.yes && o.install === false && o.service, "setup flags, with = or a separate value");
   const menu = parseArgs(["menubar", "--config", "/tmp/custom config.json"]);
   assert(menu.mode === "menubar" && menu.config === "/tmp/custom config.json", "menubar accepts a custom config");
-  const c = parseArgs(["connect", "pikachu", "--name", "mac", "--print"]);
-  assert(c.host === "pikachu" && c.name === "mac" && c.print, "connect takes a host and options");
+  const c = parseArgs(["connect", "devbox", "--name", "mac", "--print"]);
+  assert(c.host === "devbox" && c.name === "mac" && c.print, "connect takes a host and options");
   let threw = 0;
   for (const bad of [["setup", "--json"], ["status", "--apps", "x"], ["setup", "--apps"], ["bogus"], ["connect", "a", "b"], ["setup", "--engine-for", "a=b"]]) { try { parseArgs(bad); } catch { threw++; } }
   assert(threw === 6, "unknown, misplaced and valueless arguments are refused");
@@ -406,7 +406,7 @@ setInterval(() => {}, 1000);
   try {
     const file = join(dir, "config.json");
     writeFileSync(file, JSON.stringify({ tokenFile: join(dir, "token"), tabs: { engine: "open-browser-use", browser: "brave" } }));
-    for (const n of ["token", "config.json.bak.20260101-000000", "pikachu.token"]) writeFileSync(join(dir, n), "x");
+    for (const n of ["token", "config.json.bak.20260101-000000", "devbox.token"]) writeFileSync(join(dir, n), "x");
     const names = uninstallFiles(file, JSON.parse(readFileSync(file, "utf8"))).map((f) => f.slice(dir.length + 1)).sort();
     assert(same(names, ["config.json", "config.json.bak.20260101-000000", "token"]), "uninstall targets the config, its token and backups, not client tokens");
     const log = [];
@@ -414,7 +414,7 @@ setInterval(() => {}, 1000);
     process.stdout.write = (s) => { log.push(String(s)); return true; };
     let code;
     try { code = await uninstall({ config: file, yes: true }); } finally { process.stdout.write = write; }
-    assert(code === 0 && !existsSync(file) && !existsSync(join(dir, "token")) && existsSync(join(dir, "pikachu.token")), "uninstall --yes removes them and keeps the client token");
+    assert(code === 0 && !existsSync(file) && !existsSync(join(dir, "token")) && existsSync(join(dir, "devbox.token")), "uninstall --yes removes them and keeps the client token");
     assert(!/the service \(/.test(log.join("")) && /npm rm -g computer-use-bridge/.test(log.join("")), "a service that runs another config is left alone, and what is left is listed");
     // The service itself, in a throwaway HOME: stopped through launchctl or systemctl and checked
     // before anything is removed; a scratch config keeps the token the installed service uses.
