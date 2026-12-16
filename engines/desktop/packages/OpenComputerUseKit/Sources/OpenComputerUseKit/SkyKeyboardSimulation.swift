@@ -74,9 +74,35 @@ func skyKeyWindowMatchesTarget(
     }
 }
 
-/// Deliver only to the window already focused within the target app.
+/// `sky_key`: deliver keyboard input to a background window without changing
+/// the real foreground app.
+///
+/// Keyboard events posted to a pid reach any AppKit window, but Chromium and
+/// Electron only insert text while their NSWindow is key (page focus is driven
+/// by `OnWindowIsKeyChanged`). The recipe therefore reuses the `sky_click`
+/// target-only synthetic-active state, then posts yabai's key-window record
+/// pair so the target app makes the window key internally, waits for it to
+/// take effect, delivers the ordinary `CGEvent.postToPid` keyboard events (or
+/// presses the matching menu item for command chords), and releases the
+/// synthetic state again. The real frontmost app keeps its active, key and
+/// first-responder state throughout; the target is never raised and the
+/// pointer never moves.
 enum SkyKeyboardDispatcher {
     private static let dispatchLock = NSLock()
+    static let keyWindowFallbackSettleDefaultMilliseconds = 10.0
+    static let releaseSettleDefaultMilliseconds = 10.0
+    /// The records and key events are ordered, but target applications can
+    /// process them asynchronously. macOS 26 live testing dropped occasional
+    /// keys with zero delay, so retain a small cross-version safety margin.
+    static let keyWindowFallbackSettle = InputTiming.milliseconds(
+        "OPEN_COMPUTER_USE_SKY_KEY_SETTLE_MS",
+        default: keyWindowFallbackSettleDefaultMilliseconds
+    )
+    static let releaseSettle = InputTiming.milliseconds(
+        "OPEN_COMPUTER_USE_SKY_KEY_RELEASE_MS",
+        default: releaseSettleDefaultMilliseconds
+    )
+
     static func typeText(
         target: SkyKeyboardTarget,
         text: String,
@@ -92,8 +118,8 @@ enum SkyKeyboardDispatcher {
         key: String,
         spi: SkyLightSPI = .shared
     ) throws {
+        // Reject bad key specs before touching the target's focus state.
         let parsed = try KeyPressParser.parse(key)
-        try BackgroundPolicy.requireKey(parsed)
         try deliver(to: target, spi: spi) {
             if let equivalent = skyMenuKeyEquivalent(for: parsed),
                let item = menuItem(matching: equivalent, pid: target.pid) {
@@ -131,13 +157,40 @@ enum SkyKeyboardDispatcher {
 
         try validate(target: target)
 
-        let app = AXUIElementCreateApplication(target.pid)
-        guard let window = copyValue(app, kAXFocusedWindowAttribute),
-              CFGetTypeID(window) == AXUIElementGetTypeID(),
-              spi.windowID(for: window as! AXUIElement) == target.windowID else {
-            throw ComputerUseError.stateUnavailable("Strict background mode will not make the sky_key target window key.")
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid {
+            try body()
+            return
         }
-        try body()
+
+        let start = TimingLog.now()
+        let focusContext = try spi.beginSyntheticTargetFocus(
+            targetPID: target.pid,
+            targetWindowID: target.windowID
+        )
+        do {
+            try spi.makeSyntheticTargetWindowKey(focusContext)
+            TimingLog.log("sky_key.activate", since: start)
+            let keyStart = TimingLog.now()
+            waitForKeyWindow(target, spi: spi)
+            TimingLog.log("sky_key.key_window", since: keyStart)
+            let deliverStart = TimingLog.now()
+            try body()
+            TimingLog.log("sky_key.deliver", since: deliverStart)
+            if releaseSettle > 0 {
+                Thread.sleep(forTimeInterval: releaseSettle)
+            }
+        } catch {
+            try? spi.endSyntheticTargetFocus(focusContext)
+            throw error
+        }
+        try spi.endSyntheticTargetFocus(focusContext)
+        TimingLog.log("sky_key.total", since: start)
+    }
+
+    private static func waitForKeyWindow(_ target: SkyKeyboardTarget, spi: SkyLightSPI) {
+        if keyWindowFallbackSettle > 0 {
+            Thread.sleep(forTimeInterval: keyWindowFallbackSettle)
+        }
     }
 
     private static func validate(target: SkyKeyboardTarget) throws {

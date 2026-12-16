@@ -682,64 +682,6 @@ class BrowserBackend {
     }
   }
 
-  // One request, not a chooser waiter blocking the action that would trigger it.
-  async uploadFiles(params) {
-    await this.requireSessionTab(params, "uploadFiles");
-    const { tabId, files, origin } = params;
-    const selector = requireNonEmptyString(params.selector, "Specify a file input selector");
-    if (!Array.isArray(files) || !files.length || files.some(file =>
-      typeof file !== "string" || !file.startsWith("/") || file.endsWith("/") || file.includes("\0"))) {
-      throw new Error("Specify absolute file paths on the browser machine");
-    }
-    const checkOrigin = async () => {
-      const url = new URL((await chrome.tabs.get(tabId)).url);
-      if (!["https:", "http:"].includes(url.protocol) || url.origin !== origin) {
-        throw new Error("Expected the exact destination origin; observe the tab again");
-      }
-    };
-    await checkOrigin();
-    await this.attach(params);
-    const send = (method, args) => chrome.debugger.sendCommand({ tabId }, method, args);
-    const { root } = await send("DOM.getDocument", { depth: 0 });
-    const { nodeIds } = await send("DOM.querySelectorAll", { nodeId: root.nodeId, selector });
-    if (nodeIds.length !== 1) throw new Error("Expected exactly one matching file input");
-    const nodeId = nodeIds[0];
-    const { node } = await send("DOM.describeNode", { nodeId });
-    const attrs = new Map();
-    for (let i = 0; i < node.attributes?.length; i += 2) attrs.set(node.attributes[i], node.attributes[i + 1]);
-    if (node.localName !== "input" || attrs.get("type")?.toLowerCase() !== "file" || attrs.has("disabled")) {
-      throw new Error("Expected an enabled file input");
-    }
-    if (files.length > 1 && !attrs.has("multiple")) throw new Error("Input accepts only one file");
-    await this.requireSessionTab(params, "uploadFiles");
-    await checkOrigin();
-    try {
-      await send("DOM.setFileInputFiles", { nodeId, files });
-    } catch (err) {
-      if (/not allowed|permission denied/i.test(err.message)) {
-        throw new Error("Browser denied file selection. Ask the user to select files manually.");
-      }
-      throw err;
-    }
-    let objectId;
-    try {
-      const { object } = await send("DOM.resolveNode", { nodeId });
-      objectId = object.objectId;
-      const { result } = await send("Runtime.callFunctionOn", {
-        objectId, functionDeclaration: "function() { return Array.from(this.files, f => f.name); }",
-        returnByValue: true
-      });
-      const names = result.value;
-      if (!Array.isArray(names) || names.length !== files.length ||
-          files.some((file, i) => names[i] !== file.split("/").pop())) throw new Error();
-      return { selected: names.length, verified: true };
-    } catch {
-      throw new Error("Selection sent but unverified. Check the destination before retrying.");
-    } finally {
-      if (objectId) await send("Runtime.releaseObject", { objectId }).catch(() => {});
-    }
-  }
-
   async waitForFileChooser(params) {
     await this.requireSessionTab(params, "waitForFileChooser");
     const tabId = requireTabId(params, "waitForFileChooser");

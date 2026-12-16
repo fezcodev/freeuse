@@ -50,6 +50,11 @@ enum SnapshotMode {
     case fixture
 }
 
+enum SnapshotRecoveryPolicy: Equatable {
+    case allowActivation
+    case readOnly
+}
+
 public struct AccessibilityTreeLimits: Equatable, Sendable {
     public static let defaultMaxNodeCount = 1200
     public static let defaultMaxDepth = 64
@@ -97,6 +102,7 @@ public struct SnapshotTextLimit: Equatable, Sendable {
 let accessibilityTreeMaxNodeCount = AccessibilityTreeLimits.defaultMaxNodeCount
 let accessibilityTreeMaxDepth = AccessibilityTreeLimits.defaultMaxDepth
 let screenshotResultMaxDimension: CGFloat = 1280
+private let windowVisibilityRecoveryDelay: TimeInterval = 0.7
 private let axWebAreaRole = "AXWebArea"
 // A lazy web engine can need up to ~2 s after the accessibility flags before its tree exists.
 private let webAreaRewalkAttempts = 30
@@ -186,6 +192,7 @@ enum SnapshotBuilder {
         for app: RunningAppDescriptor,
         textLimit: SnapshotTextLimit = .defaults,
         treeLimits: AccessibilityTreeLimits = .defaults,
+        recoveryPolicy: SnapshotRecoveryPolicy = .allowActivation,
         observation: SnapshotObservationOptions = .defaults
     ) throws -> AppSnapshot {
         try observation.validate()
@@ -204,21 +211,41 @@ enum SnapshotBuilder {
         let lazyWebAccessibility = observation.includeAX && (enableBestEffortAccessibilityModes(appElement)
             || appHasLazyWebAccessibility(bundleURL: app.runningApplication.bundleURL))
         let systemWide = AXUIElementCreateSystemWide()
-        let focusedApplication = copyElement(systemWide, attribute: kAXFocusedApplicationAttribute)
-        guard let rootWindow = preferredFocusedWindow(
-            appElement: appElement, appPID: app.pid, focusedApplication: focusedApplication, systemWide: systemWide
-        ) else {
-            throw ComputerUseError.stateUnavailable(computerUseNoWindowFoundMessage)
+        var focusedApplication = copyElement(systemWide, attribute: kAXFocusedApplicationAttribute)
+        var focusedWindow = preferredFocusedWindow(appElement: appElement, appPID: app.pid, focusedApplication: focusedApplication, systemWide: systemWide)
+        if focusedWindow == nil,
+           recoveryPolicy == .allowActivation,
+           recoverVisibleWindow(for: app, appElement: appElement, preferredWindow: nil) {
+            focusedApplication = copyElement(systemWide, attribute: kAXFocusedApplicationAttribute)
+            focusedWindow = preferredFocusedWindow(appElement: appElement, appPID: app.pid, focusedApplication: focusedApplication, systemWide: systemWide)
         }
 
-        let windowTitle = stringValue(of: rootWindow, attribute: kAXTitleAttribute)
+        var rootWindow: AXUIElement
+        guard let resolvedFocusedWindow = focusedWindow else {
+            throw ComputerUseError.stateUnavailable(computerUseNoWindowFoundMessage)
+        }
+        rootWindow = resolvedFocusedWindow
+
+        var windowTitle = stringValue(of: rootWindow, attribute: kAXTitleAttribute)
         // Bind the AX window to its CGWindowID directly when the SPI allows it, so
         // the tree, the capture and every element frame refer to the same window;
         // the title/area heuristics remain the fallback.
-        let windowCapture = TimingLog.measure("snapshot.window_capture") {
+        var windowCapture = TimingLog.measure("snapshot.window_capture") {
             WindowCapture.resolve(for: app.pid, exactWindowID: SkyLightSPI.shared.windowID(for: rootWindow), capture: observation.includeScreenshot)
                 ?? WindowCapture.resolve(for: app.pid, titleHint: windowTitle, capture: observation.includeScreenshot)
         }
+        if windowCapture == nil,
+           recoveryPolicy == .allowActivation,
+           recoverVisibleWindow(for: app, appElement: appElement, preferredWindow: rootWindow) {
+            focusedApplication = copyElement(systemWide, attribute: kAXFocusedApplicationAttribute)
+            if let recoveredWindow = preferredFocusedWindow(appElement: appElement, appPID: app.pid, focusedApplication: focusedApplication, systemWide: systemWide) {
+                rootWindow = recoveredWindow
+                windowTitle = stringValue(of: recoveredWindow, attribute: kAXTitleAttribute)
+                windowCapture = WindowCapture.resolve(for: app.pid, exactWindowID: SkyLightSPI.shared.windowID(for: recoveredWindow), capture: observation.includeScreenshot)
+                    ?? WindowCapture.resolve(for: app.pid, titleHint: windowTitle, capture: observation.includeScreenshot)
+            }
+        }
+
         guard let windowCapture else {
             throw ComputerUseError.stateUnavailable(computerUseNoWindowFoundMessage)
         }
@@ -295,12 +322,14 @@ enum SnapshotBuilder {
                     }
                 }
             } else {
-                occlusionNote = "Note: this window is covered or on another Space. Its web content may be absent from the accessibility tree."
+                var note = "Note: this window is covered or on another Space, so the app hides its web content and it is not in the tree. Bring the window into view once (covering it afterwards keeps working)."
+                if VirtualDisplayConfig.current.enabled {
+                    note += " Alternatively, call get_app_state with window_placement=agent_display to park it on the agent's own display."
+                }
+                occlusionNote = note
             }
         }
 
-        // Count window content before the menu bar inflates a sparse tree.
-        let ocr = WindowTextFallback.note(screenshot: screenshotData, windowLines: renderer.lines.count, textLimit: textLimit)
         if let menuBar = copyElement(appElement, attribute: kAXMenuBarAttribute),
            !CFEqual(menuBar, rootElement)
         {
@@ -308,8 +337,9 @@ enum SnapshotBuilder {
         }
 
         var treeLines = renderer.lines
-        if let occlusionNote { treeLines.append(occlusionNote) }
-        if let ocr { treeLines.append(ocr) }
+        if let occlusionNote {
+            treeLines.append(occlusionNote)
+        }
 
         return AppSnapshot(
             app: app,
@@ -330,12 +360,79 @@ enum SnapshotBuilder {
         )
     }
 
+    private static func recoverVisibleWindow(for app: RunningAppDescriptor, appElement: AXUIElement, preferredWindow: AXUIElement?) -> Bool {
+        var recovered = false
+
+        if let runningApplication = NSRunningApplication(processIdentifier: app.pid) {
+            recovered = runningApplication.unhide() || recovered
+            recovered = runningApplication.activate(options: [.activateAllWindows]) || recovered
+        }
+
+        if let bundleIdentifier = app.bundleIdentifier {
+            recovered = openBundleIdentifier(bundleIdentifier) || recovered
+        }
+
+        if let window = preferredWindow ?? firstAnyWindow(for: appElement) {
+            recovered = unminimize(window) || recovered
+            recovered = raise(window) || recovered
+            recovered = setBoolAttribute(named: kAXMainAttribute as String, on: window) || recovered
+            recovered = setBoolAttribute(named: kAXFocusedAttribute as String, on: window) || recovered
+        }
+
+        if recovered {
+            Thread.sleep(forTimeInterval: windowVisibilityRecoveryDelay)
+        }
+
+        return recovered
+    }
+
+    private static func openBundleIdentifier(_ bundleIdentifier: String) -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = ["-b", bundleIdentifier]
+        process.standardOutput = Pipe()
+        process.standardError = Pipe()
+
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+
     private static func firstWindow(for appElement: AXUIElement) -> AXUIElement? {
         guard let windows = copyArray(appElement, attribute: kAXWindowsAttribute) else {
             return nil
         }
 
         return windows.first(where: isUsableWindowElement(_:))
+    }
+
+    private static func firstAnyWindow(for appElement: AXUIElement) -> AXUIElement? {
+        copyElement(appElement, attribute: kAXFocusedWindowAttribute)
+            ?? copyArray(appElement, attribute: kAXWindowsAttribute)?.first(where: { stringValue(of: $0, attribute: kAXRoleAttribute) == kAXWindowRole as String })
+    }
+
+    private static func unminimize(_ window: AXUIElement) -> Bool {
+        guard boolValue(of: window, attribute: kAXMinimizedAttribute) == true else {
+            return false
+        }
+
+        return AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success
+    }
+
+    private static func raise(_ window: AXUIElement) -> Bool {
+        guard copyActions(window)?.contains(where: { $0.caseInsensitiveCompare(kAXRaiseAction as String) == .orderedSame }) == true else {
+            return false
+        }
+
+        return AXUIElementPerformAction(window, kAXRaiseAction as CFString) == .success
+    }
+
+    private static func setBoolAttribute(named attribute: String, on element: AXUIElement) -> Bool {
+        AXUIElementSetAttributeValue(element, attribute as CFString, kCFBooleanTrue) == .success
     }
 
     private static func preferredFocusedWindow(appElement: AXUIElement, appPID: pid_t, focusedApplication: AXUIElement?, systemWide: AXUIElement) -> AXUIElement? {
@@ -481,7 +578,9 @@ private struct WindowCapture {
     }
 
     static func resolve(for pid: pid_t, titleHint: String?, capture: Bool = true) -> WindowCapture? {
-        // Prefer on-screen windows, then look across Spaces without moving the window.
+        // On-screen windows first (front-to-back order is meaningful there);
+        // fall back to every window of the pid so a window on another Space
+        // still resolves instead of triggering the activate-and-raise recovery.
         resolve(for: pid, titleHint: titleHint, options: [.optionOnScreenOnly], capture: capture)
             ?? resolve(for: pid, titleHint: titleHint, options: [.optionAll], capture: capture)
     }

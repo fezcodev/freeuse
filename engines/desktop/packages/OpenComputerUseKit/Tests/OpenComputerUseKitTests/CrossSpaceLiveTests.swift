@@ -100,7 +100,7 @@ final class CrossSpaceLiveTests: XCTestCase {
         XCTAssertEqual(spacesOfWindow(window.id), [otherSpace], "Chrome must have opened on the second Desktop")
 
         // Phase 1: visible snapshot (on the second Desktop) pins the window.
-        let visibleSnapshot = try SnapshotBuilder.build(for: descriptor)
+        let visibleSnapshot = try SnapshotBuilder.build(for: descriptor, recoveryPolicy: .readOnly)
         XCTAssertTrue(visibleSnapshot.treeLines.contains { $0.contains("sky probe") }, "visible snapshot must include web content")
         XCTAssertTrue(WindowOcclusionKeepAlive.shared.isPinned(windowID: window.id))
 
@@ -120,7 +120,7 @@ final class CrossSpaceLiveTests: XCTestCase {
         XCTAssertNotEqual(frontBefore, window.pid)
 
         // Phase 2: production paths against the parked window.
-        let parkedSnapshot = try SnapshotBuilder.build(for: descriptor)
+        let parkedSnapshot = try SnapshotBuilder.build(for: descriptor, recoveryPolicy: .readOnly)
         XCTAssertEqual(parkedSnapshot.targetWindowID, window.id, "snapshot must resolve the off-screen window")
         XCTAssertTrue(parkedSnapshot.treeLines.contains { $0.contains("sky probe") }, "parked snapshot must include web content")
         XCTAssertNotNil(parkedSnapshot.screenshotData, "parked window must still be captured")

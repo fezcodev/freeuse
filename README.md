@@ -55,10 +55,10 @@ node bin/freeuse.mjs connect devbox --remote-bin /path/to/freeuse/bin/freeuse.mj
 
 ## Using the tools
 
-- **Browser:** `open_tab` or `claim_tab`, then `observe`. Narrow `observe` to one region with `scope` or request readable text with `text_chars`. Use the returned `ref` with `act` to click, fill, select, insert text or press a key and get an updated snapshot in the same MCP call. For delayed updates, set `wait_for` on `act` or call `wait_for_change` instead of polling. Pass the last snapshot ID as `since` for a control diff. Finish with `finalize_tabs`. See the [browser contract](engines/browser/README.md) for stale references, supported controls and settling limits.
-- **Repeated reads:** use [budgeted observations](engines/browser/README.md#budgeted-observations) to prioritize controls and expand omitted matches. For repeated JavaScript, [reuse an isolated document context](engines/browser/README.md#persistent-javascript-via-cdp) with the existing `cdp` tool.
-- **Files:** `upload_files` takes a managed `tab_id`, exact destination `origin`, one CSS `selector` and absolute `files` on the browser machine. Only select user-approved files. It checks the selected filenames, not server receipt, and never clicks submit. A site may upload immediately on selection. If Brave denies file access, let the user select files. Do not retry an ambiguous result without checking the destination.
-- **Mac apps:** build with `npm run build` (macOS 14+, Swift 6.2). For a new app-only config use `node bin/freeuse.mjs setup --config ~/.config/freeuse/apps.json --desktop-only --allow com.apple.calculator`. For a combined config omit `--desktop-only` and repeat the same allowlist on both setup runs. Grant permissions manually to the intended host only. [Strict background mode](engines/desktop/README.md) removes foreground recovery and global input paths. Applications can still change their own focus in response to input. `OPEN_COMPUTER_USE_VISION_OCR=1` enables local, text-only OCR on sparse screenshots.
+FreeUse packages the [upstream engines](UPSTREAM.md) and passes their tools through the bridge. The browser extension, native host and socket directory have separate FreeUse identities so the package can coexist with Open Browser Use.
+
+- **Browser:** Start with `name_session` and `user_tabs`. Use `open_tab` or `claim_tab`, inspect the page with `page_info`, and use `cdp` or `run_action_plan` for interaction. Finish with `finalize_tabs`.
+- **Mac apps:** Build with `npm run build` (macOS 14+, Swift 6.2). For an app-only config use `node bin/freeuse.mjs setup --config ~/.config/freeuse/apps.json --desktop-only --allow com.apple.calculator`. For a combined config omit `--desktop-only` and repeat the same allowlist on both setup runs. Grant permissions manually to the intended host only. Upstream desktop actions can change focus or move the pointer.
 
 ## Trust boundaries
 
