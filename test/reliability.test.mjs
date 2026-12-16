@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { normalizeBackgroundOnly, normalizeConfig } from '../packages/bridge/src/config.mjs';
 import { obuChild } from '../packages/bridge/src/engines/native.mjs';
-import { BadInput, checkBackgroundOnly } from '../packages/bridge/src/session.mjs';
+import { BadInput, Session, buildBridgeHeader, buildObuInstructions, checkBackgroundOnly } from '../packages/bridge/src/session.mjs';
 
 test('normalizeBackgroundOnly supports boolean and per-target toggles', () => {
   assert.deepEqual(normalizeBackgroundOnly(undefined), { browser: false, desktop: false });
@@ -74,4 +74,50 @@ test('autoFocusEmulation config forwards --auto-focus-emulation to open-browser-
     () => normalizeConfig({ ...base, autoFocusEmulation: 'yes' }, { appsSupported: false }),
     /autoFocusEmulation must be a boolean/
   );
+});
+
+test('MCP instructions adapt to backgroundOnly, autoFocusEmulation, and desktop settings', async () => {
+  const cfg = normalizeConfig({
+    tabs: { engine: 'open-browser-use', browser: 'brave' },
+    backgroundOnly: { browser: true, desktop: false },
+    autoFocusEmulation: true,
+  }, { appsSupported: false });
+
+  const session = new Session(cfg, 'test', {
+    start: async () => ({
+      dead: false,
+      tools: [{ name: 'open_tab', inputSchema: { type: 'object', properties: {} } }],
+      instructions: '',
+      close: async () => {},
+    }),
+  });
+  try {
+    const ins = await session.instructions();
+    assert.match(ins, /through FreeUse; there is no app control here/);
+    assert.match(ins, /Browser backgroundOnly is enabled/);
+    assert.match(ins, /autoFocusEmulation is enabled/);
+    assert.match(ins, /enabled automatically on open_tab and claim_tab/);
+    assert.doesNotMatch(ins, /Send Emulation\.setFocusEmulationEnabled/);
+    assert.match(ins, /close_tab/);
+    assert.match(ins, /timeout_ms up to 20000/);
+    assert.match(ins, /animates the on-page cursor automatically/);
+  } finally {
+    await session.close();
+  }
+
+  const desktopCfg = normalizeConfig({
+    apps: { engine: 'open-computer-use', allow: ['com.citrix.receiver.icaviewer.mac'] },
+    tabs: { engine: 'open-browser-use', browser: 'brave' },
+    backgroundOnly: { browser: false, desktop: true },
+    autoFocusEmulation: false,
+  }, { appsSupported: true });
+  const header = buildBridgeHeader(desktopCfg);
+  assert.match(header, /Apps you may control: com\.citrix\.receiver\.icaviewer\.mac/);
+  assert.match(header, /Desktop backgroundOnly is enabled/);
+  assert.match(header, /Desktop turns auto-end after 120s/);
+  assert.doesNotMatch(header, /Browser backgroundOnly is enabled/);
+
+  const obuManual = buildObuInstructions(desktopCfg);
+  assert.match(obuManual, /Send Emulation\.setFocusEmulationEnabled/);
+  assert.match(obuManual, /unless working in a dedicated agent browser/);
 });
