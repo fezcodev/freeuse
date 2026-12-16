@@ -1,4 +1,4 @@
-const REPO_URL = "https://github.com/iFurySt/open-browser-use";
+const REPO_URL = "https://github.com/fezcodev/freeuse";
 const REFRESH_INTERVAL_MS = 5000;
 
 const statusPill = document.getElementById("status-pill");
@@ -52,7 +52,7 @@ function renderStatus(status) {
   statusPill.dataset.state = state;
   statusLabel.textContent = detail.label;
   statusMessage.textContent = detail.message;
-  hostName.textContent = status?.hostName ?? "com.ifuryst.open_browser_use.extension";
+  hostName.textContent = status?.hostName ?? "dev.fezco.freeuse";
   lastChecked.textContent = formatLastChecked(status?.lastChecked);
 
   const error = typeof status?.error === "string" ? status.error.trim() : "";
@@ -73,84 +73,11 @@ function renderExtensionVersion() {
 }
 
 function renderInstallCommands() {
-  const platform = detectPlatform();
-  platformLabel.textContent = platform.label;
-  cliCommands.replaceChildren(
-    ...platform.commands.map((group) => {
-      const wrapper = document.createElement("div");
-      wrapper.className = "command-group";
-
-      const source = document.createElement("span");
-      source.className = "command-source";
-      source.textContent = group.label;
-
-      const command = document.createElement("code");
-      command.className = "command-line";
-      command.textContent = group.command;
-
-      wrapper.append(source, command);
-      return wrapper;
-    })
-  );
-}
-
-function detectPlatform() {
-  const rawPlatform =
-    globalThis.navigator?.userAgentData?.platform ??
-    globalThis.navigator?.platform ??
-    globalThis.navigator?.userAgent ??
-    "";
-  const platform = String(rawPlatform).toLowerCase();
-
-  if (platform.includes("mac")) {
-    return {
-      label: "macOS",
-      commands: [
-        {
-          label: "npm",
-          command: "npm install -g open-browser-use && open-browser-use setup"
-        },
-        {
-          label: "Homebrew",
-          command: "brew install iFurySt/open-browser-use/open-browser-use && open-browser-use setup"
-        }
-      ]
-    };
-  }
-
-  if (platform.includes("win")) {
-    return {
-      label: "Windows",
-      commands: [
-        {
-          label: "npm",
-          command: "npm install -g open-browser-use && open-browser-use setup"
-        }
-      ]
-    };
-  }
-
-  if (platform.includes("linux") || platform.includes("x11")) {
-    return {
-      label: "Linux",
-      commands: [
-        {
-          label: "npm",
-          command: "npm install -g open-browser-use && open-browser-use setup"
-        }
-      ]
-    };
-  }
-
-  return {
-    label: "This OS",
-    commands: [
-      {
-        label: "npm",
-        command: "npm install -g open-browser-use && open-browser-use setup"
-      }
-    ]
-  };
+  platformLabel.textContent = "Brave";
+  const command = document.createElement("code");
+  command.className = "command-line";
+  command.textContent = `freeuse setup --config ~/.config/freeuse/config.json --extension-id ${chromeApi.runtime.id}`;
+  cliCommands.replaceChildren(command);
 }
 
 function normalizeState(state) {

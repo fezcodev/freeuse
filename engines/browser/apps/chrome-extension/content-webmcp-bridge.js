@@ -1,7 +1,7 @@
 (() => {
-  const STATE_KEY = Symbol.for("open-browser-use.webmcp.bridge");
-  const REQUEST_SOURCE = "open-browser-use-webmcp-bridge";
-  const RESPONSE_SOURCE = "open-browser-use-webmcp-page";
+  const STATE_KEY = Symbol.for("freeuse.webmcp.bridge");
+  const REQUEST_SOURCE = "freeuse-webmcp-bridge";
+  const RESPONSE_SOURCE = "freeuse-webmcp-page";
   const PING_MESSAGE = "OPEN_BROWSER_USE_WEBMCP_PING";
   const REQUEST_MESSAGE = "OPEN_BROWSER_USE_WEBMCP_REQUEST";
   const DEFAULT_BRIDGE_TIMEOUT_MS = 5_000;

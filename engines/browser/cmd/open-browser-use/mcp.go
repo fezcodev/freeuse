@@ -317,6 +317,17 @@ func mcpTools() []mcpTool {
 			}, []string{"x", "y"}),
 		},
 		{
+			Name:        "upload_files",
+			Title:       "Select Files",
+			Description: "Select user-approved files on the browser machine for one file input. Verify selection without submitting. Stop for manual selection if the browser denies access.",
+			InputSchema: objectSchema(map[string]any{
+				"tab_id":   integerSchema("Managed tab id."),
+				"origin":   stringSchema("Expected destination origin, including scheme and port, without a trailing slash."),
+				"selector": stringSchema("CSS selector for exactly one file input in the main document."),
+				"files":    map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string"}},
+			}, []string{"tab_id", "origin", "selector", "files"}),
+		},
+		{
 			Name:        "wait_file_chooser",
 			Title:       "Wait For File Chooser",
 			Description: "Wait for a managed tab to open a file chooser.",
@@ -491,6 +502,24 @@ func (server *mcpServer) runTool(name string, arguments map[string]any) (any, er
 		return server.runCDPTool(arguments)
 	case "move_mouse":
 		return server.runMoveMouseTool(arguments)
+	case "upload_files":
+		tabID, err := requiredIntArg(arguments, "tab_id")
+		if err != nil {
+			return nil, err
+		}
+		origin, err := requiredStringArg(arguments, "origin")
+		if err != nil {
+			return nil, err
+		}
+		selector, err := requiredStringArg(arguments, "selector")
+		if err != nil {
+			return nil, err
+		}
+		files, err := requiredStringArrayArg(arguments, "files")
+		if err != nil {
+			return nil, err
+		}
+		return server.invoke("uploadFiles", map[string]any{"tabId": tabID, "origin": origin, "selector": selector, "files": files})
 	case "wait_file_chooser":
 		return server.runWaitFileChooserTool(arguments)
 	case "set_file_chooser_files":

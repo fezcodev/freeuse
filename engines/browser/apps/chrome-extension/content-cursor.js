@@ -1,4 +1,4 @@
-const ROOT_ID = "open-browser-use-cursor-root";
+const ROOT_ID = "freeuse-cursor-root";
 const DEFAULT_X_RATIO = 0.58;
 const DEFAULT_Y_RATIO = 0.55;
 
@@ -318,7 +318,7 @@ function createCursorParts(root, assetUrl) {
 
   const cursor = document.createElement("div");
   cursor.dataset.testid = "browser-agent-cursor";
-  cursor.id = "open-browser-use-cursor";
+  cursor.id = "freeuse-cursor";
   cursor.style.height = `${CURSOR_SIZE}px`;
   cursor.style.left = "0";
   cursor.style.position = "absolute";
@@ -337,7 +337,7 @@ function createCursorParts(root, assetUrl) {
   image.dataset.testid = "browser-agent-cursor-asset";
   image.draggable = false;
   image.height = IMAGE_HEIGHT;
-  image.id = "open-browser-use-cursor-image";
+  image.id = "freeuse-cursor-image";
   image.src = assetUrl;
   image.style.display = "block";
   image.style.transform = `rotate(${IMAGE_ROTATION}deg) scale(1)`;

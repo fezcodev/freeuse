@@ -11,6 +11,13 @@
   },
   "files": [
     "bin/freeuse.mjs",
+    "cli/*.mjs",
+    "distribution/engines.mjs",
+    "engines/browser/apps/chrome-extension/*.js",
+    "engines/browser/apps/chrome-extension/manifest.json",
+    "engines/browser/apps/chrome-extension/popup.*",
+    "engines/browser/apps/chrome-extension/icons",
+    "engines/browser/apps/chrome-extension/images",
     ".build/open-browser-use",
     ".build/open-computer-use",
     "examples/browser.json",
@@ -23,12 +30,12 @@
     "UPSTREAM.md"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=20.6"
   },
   "scripts": {
     "build": "make build",
     "prepack": "npm run build",
-    "test": "node --test test/*.test.mjs && npm --prefix packages/bridge test && node --test engines/browser/apps/chrome-extension/*.test.mjs",
+    "test": "node --test test/*.test.mjs distribution/*.test.mjs && npm --prefix packages/bridge test && node --test engines/browser/apps/chrome-extension/*.test.mjs",
     "test:native": "make test-native",
     "test:smoke": "node --test test/smoke.mjs"
   }

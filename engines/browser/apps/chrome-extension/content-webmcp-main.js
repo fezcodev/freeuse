@@ -1,7 +1,7 @@
 (() => {
-  const STATE_KEY = Symbol.for("open-browser-use.webmcp.main");
-  const REQUEST_SOURCE = "open-browser-use-webmcp-bridge";
-  const RESPONSE_SOURCE = "open-browser-use-webmcp-page";
+  const STATE_KEY = Symbol.for("freeuse.webmcp.main");
+  const REQUEST_SOURCE = "freeuse-webmcp-bridge";
+  const RESPONSE_SOURCE = "freeuse-webmcp-page";
   const DEFAULT_INVOKE_TIMEOUT_MS = 10_000;
 
   if (globalThis[STATE_KEY]) {

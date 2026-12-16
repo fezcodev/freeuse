@@ -141,7 +141,7 @@ function createChromeFake() {
     state.tabs.set(id, { id, windowId, groupId });
     return id;
   }
-  function createGroup({ windowId = 1, title = "Task - OBU" } = {}) {
+  function createGroup({ windowId = 1, title = "Task - FreeUse" } = {}) {
     const id = state.nextGroupId++;
     state.groups.set(id, { id, windowId, title });
     return id;

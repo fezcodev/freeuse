@@ -198,7 +198,11 @@ func TestDefaultSocketDirUsesShortUnixPath(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows keeps the socket directory under the user temp directory")
 	}
-	if DefaultSocketDir != "/tmp/open-browser-use" {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if DefaultSocketDir != filepath.Join(home, ".freeuse", "run") {
 		t.Fatalf("expected short default socket dir, got %q", DefaultSocketDir)
 	}
 	relay := NewRelay(Config{}, nil, nil)
@@ -215,7 +219,7 @@ func TestDefaultRelayBindsShortUnixSocket(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix socket bind test")
 	}
-	relay := NewRelay(Config{}, strings.NewReader(""), nil)
+	relay := NewRelay(Config{SocketDir: shortSocketDir(t)}, strings.NewReader(""), nil)
 	socketPath := relay.SocketPath()
 	if len(socketPath) > 100 {
 		t.Fatalf("default socket path is too long for macOS sockaddr_un: %q (%d)", socketPath, len(socketPath))

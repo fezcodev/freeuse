@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BG_PATH = path.join(HERE, "background.js");
-const DELIVERABLE_TITLE = "✅ Open Browser Use";
+const DELIVERABLE_TITLE = "✅ FreeUse";
 
 function createChromeFake() {
   const state = {

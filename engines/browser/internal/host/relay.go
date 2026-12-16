@@ -20,7 +20,7 @@ import (
 	"github.com/ifuryst/open-browser-use/internal/wire"
 )
 
-const NativeHostName = "com.ifuryst.open_browser_use.extension"
+const NativeHostName = "dev.fezco.freeuse"
 
 var DefaultSocketDir = defaultSocketDir()
 
@@ -105,7 +105,7 @@ func (r *Relay) Serve(ctx context.Context) error {
 		_ = listener.Close()
 		return err
 	}
-	r.logger.Info("open-browser-use native host listening", "socket", socketPath)
+	r.logger.Info("FreeUse native host listening", "socket", socketPath)
 
 	errCh := make(chan error, 2)
 	go func() { errCh <- r.acceptLoop(ctx) }()
@@ -306,9 +306,14 @@ func socketDir(configured string) string {
 
 func defaultSocketDir() string {
 	if runtime.GOOS == "windows" {
-		return filepath.Join(os.TempDir(), "open-browser-use")
+		return filepath.Join(os.TempDir(), "freeuse")
 	}
-	return "/tmp/open-browser-use"
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		// Never fall back to a shared socket directory or the working directory.
+		return filepath.Join(os.DevNull, "freeuse")
+	}
+	return filepath.Join(home, ".freeuse", "run")
 }
 
 func ActiveSocketRecordPath(configuredDir string) string {
