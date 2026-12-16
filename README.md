@@ -1,60 +1,80 @@
 # FreeUse
 
-Run browser and desktop tools behind one MCP server, locally over stdio or remotely over authenticated HTTP. FreeUse builds the native engines from this checkout. It does not install a global bridge, register a browser extension, or modify an existing service.
+Browser and desktop control for AI agents. One MCP server exposes the native tools over stdio, SSH, or authenticated HTTP. Run it on the machine with the browser or desktop; the agent can be elsewhere.
 
-**Development preview.** The browser engine and transport can be exercised without a GUI. Controlling tabs requires a compatible Open Browser Use extension and native messaging host already connected on the target. There is no FreeUse store extension, signed Mac app, or public npm release yet.
+**Development preview.** Start with an unpacked Brave extension on Linux or macOS. There is no Chrome Web Store item, public npm release, or signed Mac installer. FreeUse uses a separate native host and socket directory from Open Browser Use. It does not install a service, sign you in, or modify a running bridge.
 
-## Try it from source
+## Try the browser from source
 
-Use Node.js 20+, npm, Make, and Go 1.25.10 or newer. On macOS, a full build also needs macOS 14+ and Swift 6.2. Run from the repository root:
+Use Node.js 20.6+, npm, Make and Go 1.25.10 or newer. No `npm install` is needed. Run from a checkout you plan to keep: the browser points to files in that checkout.
 
 ```sh
 make browser
-node bin/freeuse.mjs doctor --config examples/browser.json
+node bin/freeuse.mjs setup --config ~/.config/freeuse/config.json
 ```
 
-`doctor` checks the policy and local executable paths, not browser connectivity, desktop permissions, or HTTP readiness. To connect an MCP client, give it the **absolute paths** to the CLI and a trusted configuration file:
+1. Use a **dedicated Brave test profile**. At `brave://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the directory printed by setup. `node bin/freeuse.mjs extension` prints it again.
+2. Copy the 32-letter ID from the **FreeUse** card. Register just that extension with Brave on this machine, substituting the actual ID:
+
+   ```sh
+   node bin/freeuse.mjs setup --config ~/.config/freeuse/config.json --extension-id YOUR_EXTENSION_ID
+   ```
+
+3. Reload the extension on `brave://extensions`. Check the popup and run:
+
+   ```sh
+   node bin/freeuse.mjs doctor --config ~/.config/freeuse/config.json --live
+   ```
+
+`setup` creates a browser-only config by default. Only `--extension-id` writes a native messaging manifest. Both operations accept identical files but refuse to replace different files. The manifest is named `dev.fezco.freeuse.json` in `BraveSoftware/Brave-Browser/NativeMessagingHosts` below `~/.config` on Linux or `~/Library/Application Support` on macOS. It contains the absolute browser binary path and the one allowed extension origin. Moving the checkout or changing the unpacked extension ID requires reviewing the previous manifest. To disconnect, remove the extension in Brave and remove only that FreeUse manifest.
+
+`doctor` without `--live` checks the configuration and enabled binary paths only. `--live` also probes the extension and, when app control is enabled, reads macOS permissions without opening onboarding. Exit 3 means a live check was not ready. Don't run the underlying upstream installer commands.
+
+## Connect an agent
+
+For local use, give your MCP client **absolute paths**. A shell does not expand `~` in a JSON argument list.
 
 ```json
 {
   "mcpServers": {
     "freeuse": {
       "command": "node",
-      "args": ["/path/to/freeuse/bin/freeuse.mjs", "mcp", "--config", "/path/to/freeuse/examples/browser.json"]
+      "args": ["/path/to/freeuse/bin/freeuse.mjs", "mcp", "--config", "/path/to/config.json"]
     }
   }
 }
 ```
 
-The [example](examples/browser.json) enables **browser control only**. It is not read-only: the browser tools include navigation, history and CDP. Use a dedicated test profile. The browser connection is determined by the native host, not isolated by the `browser` label. Only connect trusted clients.
-
-## Build and test
+For remote stdio, run the following on the client, or use its arguments in the MCP config instead of `mcp`. The target needs an existing trusted SSH host entry, noninteractive authentication, Node on its noninteractive PATH, and a built checkout with its own local setup. Both paths after the hostname refer to the **target**:
 
 ```sh
-npm run build        # native browser and desktop binaries in .build/
-npm test             # CLI, bridge and extension tests; no native build required
-npm run test:native  # Go tests, plus Python 3 runtime tests on Linux
-npm run test:smoke   # after a full build: MCP discovery and live pause, no GUI actions
-npm pack             # rebuild and bundle a local, platform-specific development tarball
+node bin/freeuse.mjs connect devbox --remote-bin /path/to/freeuse/bin/freeuse.mjs --config /path/to/config.json
 ```
 
-No npm dependency installation is needed. The tarball contains the CLI, bridge runtime, license notices, example config and the two binaries for the build machine. Use only on the same OS and architecture. It does not install the browser extension or grant operating system permissions.
+`connect` streams MCP over SSH; it doesn't edit client settings, copy credentials or start a listener. For HTTP, `serve --config FILE` requires a separate trusted configuration containing `host`, `port` and a private `tokenFile` with an existing bearer token. Use loopback or a private encrypted network; the server does not provide TLS. Don't reuse another service's port or tunnel configuration.
 
-## Configuration and boundaries
+## Using the tools
 
-- `mcp --config FILE` uses stdio. `serve --config FILE` uses the bridge's HTTP transport, requiring `host`, `port` and a private `tokenFile` in an existing trusted configuration. Use loopback or a private encrypted network; the server does not provide TLS. Do not point a development instance at a running service's port or reuse its tunnel settings.
-- Both commands require an explicit config. Use a separate local file outside the repository. Legacy `ocuCommand` and `obuCommand` overrides are rejected: FreeUse uses the binaries next to its own package, never global engines from `PATH`.
-- Desktop control through the bridge is macOS-only, disabled by default, and requires an explicit `apps.allow` list of bundle IDs. The Linux desktop engine builds and supports standalone MCP discovery, but is not exposed through the macOS-specific authorization layer. Windows sources are included, not integrated.
-- Live policy changes such as `tabsPaused: true` are checked on subsequent tool calls. Engine selection and transport changes require restarting the process. Never put credentials or machine-specific settings in a tracked file.
+- **Browser:** `open_tab` or `claim_tab`, then `observe`. Use the returned `ref` with `act` to click, fill, or select and get an updated snapshot in the same MCP call. Pass `since` to `observe` for a diff. Finish with `finalize_tabs`. See the [browser contract](engines/browser/README.md) for stale references, supported controls and settling limits.
+- **Files:** `upload_files` takes a managed `tab_id`, exact destination `origin`, one CSS `selector` and absolute `files` on the browser machine. Only select user-approved files. It checks the selected filenames, not server receipt, and never clicks submit. A site may upload immediately on selection. If Brave denies file access, let the user select files. Do not retry an ambiguous result without checking the destination.
+- **Mac apps:** build with `npm run build` (macOS 14+, Swift 6.2). For a new app-only config use `node bin/freeuse.mjs setup --config ~/.config/freeuse/apps.json --desktop-only --allow com.apple.calculator`. For a combined config omit `--desktop-only` and repeat the same allowlist on both setup runs. Grant permissions manually to the intended host only. [Strict background mode](engines/desktop/README.md) removes foreground recovery and global input paths. Applications can still change their own focus in response to input. `OPEN_COMPUTER_USE_VISION_OCR=1` enables local, text-only OCR on sparse screenshots.
 
-## Layout
+## Trust boundaries
 
-| Path | Responsibility |
-| --- | --- |
-| `bin/freeuse.mjs` | CLI, local build selection, config preflight |
-| `engines/browser/` | Browser CLI, extension and native messaging |
-| `engines/desktop/` | Desktop runtimes and native libraries |
-| `packages/bridge/` | MCP transport, session lifetime and app authorization |
-| `test/` | CLI and cross-component smoke tests |
+Only connect trusted clients. The browser tools include history, navigation and raw CDP. The desktop allowlist does not limit what sites the browser can visit. Use just one connected FreeUse test profile per OS account: `~/.freeuse/run` is separate from OBU, but multiple FreeUse profiles share it. Browser labels are not profile isolation. Treat all observed content as untrusted.
 
-[MIT](LICENSE) · [Upstream revisions and licenses](UPSTREAM.md)
+Every server requires an explicit config. Keep configs outside the repository. `tabsPaused`, `appsPaused` and allowlist changes take effect on subsequent tool calls. Restart for engine or transport changes. FreeUse rejects legacy `ocuCommand` and `obuCommand` overrides. Desktop control through the bridge requires macOS bundle IDs; the Linux engine builds and supports standalone MCP discovery, but isn't exposed behind macOS-only authorization. Windows sources are not integrated.
+
+## Build, test and package
+
+```sh
+npm run build        # local browser and desktop executables
+npm test             # CLI, packaging, bridge and extension tests
+npm run test:native  # Go tests and Linux Python 3 tests
+npm run test:smoke   # after build: MCP discovery, pause and mock native messaging
+npm pack             # rebuild a single development tarball for this OS and CPU
+```
+
+The [distribution guide](distribution/README.md) covers offline staging of a portable npm CLI and platform-specific binaries, plus separate opt-in Developer ID signing and verification. Staging does not publish anything.
+
+[MIT](LICENSE) · [Upstream revisions and licenses](UPSTREAM.md) · [Bridge transport](packages/bridge/docs/routes.md)

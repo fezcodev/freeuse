@@ -46,7 +46,8 @@ final class BackgroundPolicyTests: XCTestCase {
         }
         XCTAssertThrowsError(try BackgroundPolicy.requireSecondaryAction("AXPress", on: record("AXWindow")))
         XCTAssertNoThrow(try BackgroundPolicy.requireSecondaryAction("AXIncrement", on: button))
-        XCTAssertNoThrow(try BackgroundPolicy.requireSecondaryAction("AXPress", on: button))
+        XCTAssertThrowsError(try BackgroundPolicy.requireSecondaryAction("AXPress", on: button))
+        XCTAssertNoThrow(try BackgroundPolicy.requireSecondaryAction("AXPress", on: record("AXButton", actions: ["AXPress"])))
     }
 
     func testKeyboardPolicyNormalizesAliasesForBothDeliveryMethods() throws {

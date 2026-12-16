@@ -13,7 +13,13 @@ Refs belong to one server, tab and document. An unchanged node can retain its re
 ## Scope and limits
 
 - Top document only, no shadow roots or subframes. Up to 150 rendered controls from 2,000 candidates, including offscreen controls. Labels and option values are capped at 160 characters and option lists at 40 entries.
-- Background focus emulation, scroll and DOM click/value events, not OS input or tab activation. Sites requiring trusted events may ignore them. No upload, credential or model integration. Password and file inputs are excluded; do not supply sensitive values.
+- Background focus emulation, scroll and DOM click/value events, not OS input or tab activation. Sites requiring trusted events may ignore them. `observe` and `act` exclude password and file inputs; do not supply sensitive values.
 - The disconnected tests use a private mock socket and, when Node.js is available, a mock DOM. From this directory: `go test ./cmd/open-browser-use -run '^TestObservation'`.
+
+## File selection
+
+Use `upload_files` with `{"tab_id":7,"origin":"https://example.test","selector":"input[type=file]","files":["/path/to/approved.txt"]}`. Paths are on the browser machine, not the remote agent. Use only with explicit approval for that destination. A website may start an upload as soon as files are selected.
+
+The extension checks session ownership, expected HTTP(S) origin and a single enabled top-level file input, then asks Chromium to select the files once and verifies the names in the input. No click or chooser waiter is needed. A verified selection is not confirmation of upload. On a browser denial, leave selection to the user. On a navigation, removed input or ambiguous outcome, inspect the destination before retrying. The `wait_file_chooser` and `set_file_chooser_files` tools remain for compatibility; do not queue a click behind a blocking wait.
 
 The observe/act pattern and isolated-world guards were inspired by [c0dn/open-browser-use, feat/fast-engine](https://github.com/c0dn/open-browser-use/tree/445b6ce79f7fd6dbe6f9ea79bfd01eb9c9d227bf/internal/engine), which credits Wayfarer, Maya and browser-use/jev-ultrafast. This implementation is independent. See [source lineage](../../UPSTREAM.md) and [license](LICENSE) for the imported engine.
