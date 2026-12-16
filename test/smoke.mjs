@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { promisify } from 'node:util';
+import { hostPath } from '../cli/setup.mjs';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,12 +33,49 @@ test('FreeUse serves the exact local browser catalog and honors live pause', asy
   const browser = await start(t, join(root, '.build/open-browser-use'), ['mcp']);
   const server = await start(t, process.execPath, [cli, 'mcp', '--config', file]);
   assert.equal(server.version, version);
-  assert.ok(browser.tools.some(tool => tool.name === 'open_tab'));
+  for (const name of ['open_tab', 'observe', 'act', 'upload_files']) {
+    assert.ok(browser.tools.some(tool => tool.name === name), name);
+  }
   assert.deepEqual(server.tools, browser.tools);
   writeFileSync(file, JSON.stringify({ ...cfg, tabsPaused: true }));
   const result = await server.call('ping', {});
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /Browser control is paused/);
+});
+
+test('generated host manifest connects to an isolated FreeUse relay with a mock extension', {
+  timeout: 10000, skip: process.platform !== 'linux',
+}, async t => {
+  const home = mkdtempSync(join(tmpdir(), 'fu-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = { ...process.env, HOME: home };
+  const file = join(home, 'config.json');
+  const id = 'abcdefghijklmnop'.repeat(2);
+  execFileSync(process.execPath, [cli, 'setup', '--config', file, '--extension-id', id], { env });
+  const manifest = JSON.parse(readFileSync(hostPath('linux', home)));
+  const host = spawn(manifest.path, [manifest.allowed_origins[0]], { env, stdio: 'pipe' });
+  t.after(() => host.kill());
+  const [status] = await once(host.stderr, 'data', { signal: AbortSignal.timeout(3000) });
+  assert.match(status.toString(), /FreeUse native host listening/);
+  const probe = promisify(execFile)(process.execPath, [cli, 'doctor', '--config', file, '--live'], { env, timeout: 5000 });
+  const respond = async () => {
+    let frame = Buffer.alloc(0);
+    for await (const chunk of host.stdout) {
+      frame = Buffer.concat([frame, chunk]);
+      if (frame.length < 4 || frame.length < 4 + frame.readUInt32LE()) continue;
+      const request = JSON.parse(frame.subarray(4));
+      assert.equal(request.method, 'getInfo');
+      const reply = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: request.id,
+        result: { metadata: { extensionId: id, nativeHostName: manifest.name } } }));
+      const header = Buffer.alloc(4);
+      header.writeUInt32LE(reply.length);
+      host.stdin.write(Buffer.concat([header, reply]));
+      return;
+    }
+    assert.fail('native host stopped before the probe');
+  };
+  const [{ stdout }] = await Promise.all([probe, respond()]);
+  assert.match(stdout, /FreeUse extension: connected/);
 });
 
 test('Linux desktop binary speaks MCP without GUI access', { skip: process.platform !== 'linux' }, async (t) => {

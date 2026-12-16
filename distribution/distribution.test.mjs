@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,7 +9,7 @@ import { binary, engines } from './engines.mjs';
 import { copyBuild, signingArgs } from './native.mjs';
 
 function scratch(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'freeuse staging '));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'freeuse staging ')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }

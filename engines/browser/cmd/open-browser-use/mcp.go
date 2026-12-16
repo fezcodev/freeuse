@@ -543,7 +543,18 @@ func (server *mcpServer) runTool(name string, arguments map[string]any) (any, er
 		if err != nil {
 			return nil, err
 		}
-		return server.invoke("uploadFiles", map[string]any{"tabId": tabID, "origin": origin, "selector": selector, "files": files})
+		response, err := server.invoke("uploadFiles", map[string]any{"tabId": tabID, "origin": origin, "selector": selector, "files": files})
+		if err != nil {
+			return nil, fmt.Errorf("file selection outcome unknown; check the destination before retrying: %w", err)
+		}
+		if failure, ok := response["error"].(map[string]any); ok {
+			return nil, fmt.Errorf("file selection failed: %v", failure["message"])
+		}
+		result, _ := response["result"].(map[string]any)
+		if result["verified"] != true || result["selected"] != float64(len(files)) {
+			return nil, errors.New("unverified file selection; check the destination before retrying")
+		}
+		return result, nil
 	case "wait_file_chooser":
 		return server.runWaitFileChooserTool(arguments)
 	case "set_file_chooser_files":
