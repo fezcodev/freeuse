@@ -41,8 +41,8 @@ test('setup is opt-in, repeatable and never repoints an existing native host', t
 });
 
 test('Brave registration and macOS app configuration are explicit', () => {
-  assert.match(hostPath('darwin', '/Users/test'), /Library\/Application Support\/BraveSoftware\/Brave-Browser\/NativeMessagingHosts\/dev\.fezco\.freeuse\.json$/);
-  assert.match(hostPath('linux', '/home/test'), /\.config\/BraveSoftware/);
+  assert.equal(hostPath('darwin', '/Users/test'), '/Users/test/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.fezco.freeuse.json');
+  assert.equal(hostPath('linux', '/home/test'), '/home/test/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/dev.fezco.freeuse.json');
   assert.throws(() => settings({ extensionId: '*' }), /extension ID/);
   for (const allow of ['*', 'Slack', 'com.apple.Terminal', 'com.example.A,']) {
     assert.throws(() => settings({ allow }, 'darwin'), /bundle IDs/);

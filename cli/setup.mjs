@@ -1,20 +1,19 @@
 import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { HARD_DENY } from '../packages/bridge/src/common.mjs';
 import { normalizeConfig } from '../packages/bridge/src/config.mjs';
+import { nativeMessagingDir } from '../packages/bridge/src/engines/install.mjs';
 import { readPolicyFromConfig } from '../packages/bridge/src/live-policy.mjs';
 
 export const extension = fileURLToPath(new URL('../engines/browser/apps/chrome-extension/', import.meta.url));
 const host = 'dev.fezco.freeuse';
 
-export function hostPath(platform = process.platform, home = homedir()) {
+export function hostPath(platform = process.platform, home) {
   if (!['linux', 'darwin'].includes(platform)) throw new Error('Brave setup requires Linux or macOS.');
-  return join(home, platform === 'darwin' ? 'Library/Application Support' : '.config',
-    'BraveSoftware', 'Brave-Browser', 'NativeMessagingHosts', `${host}.json`);
+  return join(nativeMessagingDir('brave', platform, home), `${host}.json`);
 }
 
 export function settings({ allow, extensionId, desktopOnly }, platform = process.platform) {
@@ -81,6 +80,14 @@ export function checkLive(cfg) {
     const info = probe(cfg.obuCommand, args)?.result;
     const connected = info?.metadata?.nativeHostName === host;
     console.log(`FreeUse extension: ${connected ? 'connected' : 'not connected; check the browser extension and native host'}`);
+    if (!connected && !cfg.obuSocket && cfg.tabs.browser === 'brave') {
+      const path = hostPath();
+      if (!lstatSync(path, { throwIfNoEntry: false })) {
+        console.log(`Missing Brave native host: ${path}\nRepeat setup with --extension-id, then reload FreeUse at brave://extensions.`);
+      } else {
+        console.log('Reload FreeUse at brave://extensions and check the extension popup for the native host error.');
+      }
+    }
     ready &&= connected;
   }
   if (cfg.appsOn) {

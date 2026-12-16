@@ -14,7 +14,7 @@ export const ENGINES = {
 
 export const OBU_STORE = "https://chromewebstore.google.com/detail/open-browser-use/bgjoihaepiejlfjinojjfgokghnodnhd";
 const MAC = process.platform === "darwin";
-const OBU_HOST = "NativeMessagingHosts/com.ifuryst.open_browser_use.extension.json";
+const OBU_HOST = "com.ifuryst.open_browser_use.extension.json";
 
 // The npm package version behind an installed command, from its package.json.
 export function installedVersion(name, cfg = {}) {
@@ -57,9 +57,13 @@ export async function npmInstall(specs) {
 }
 
 // Where the browser looks for open-browser-use's native host. Brave on macOS reads Chrome's folder.
+export function nativeMessagingDir(browser, platform = process.platform, home = homedir()) {
+  const profile = platform === "darwin" ? "Library/Application Support/Google/Chrome"
+    : browser === "brave" ? ".config/BraveSoftware/Brave-Browser" : ".config/google-chrome";
+  return join(home, profile, "NativeMessagingHosts");
+}
 export function obuManifest(browser) {
-  if (MAC) return join(homedir(), "Library/Application Support/Google/Chrome", OBU_HOST);
-  return browser === "brave" ? join(homedir(), ".config/BraveSoftware/Brave-Browser", OBU_HOST) : join(homedir(), ".config/google-chrome", OBU_HOST);
+  return join(nativeMessagingDir(browser), OBU_HOST);
 }
 export async function registerObuHost(cfg, browser) {
   const out = obuManifest(browser);
