@@ -10,6 +10,7 @@ const DEFAULT_WEBMCP_LIST_TIMEOUT_MS = 5_000;
 const WEBMCP_TIMEOUT_GRACE_MS = 1_500;
 const CURSOR_ARRIVAL_TIMEOUT_MS = 1_000;
 const AUTO_CURSOR_MOVE_THROTTLE_MS = 80;
+const AUTO_CURSOR_CLICK_THROTTLE_MS = 40;
 const AUTO_CURSOR_KEY_THROTTLE_MS = 250;
 const AUTO_CURSOR_EVAL_ENSURE_THROTTLE_MS = 1_000;
 const MAX_USER_TABS = 1000;
@@ -519,8 +520,10 @@ class BrowserBackend {
     if (deliverableTabs.length > 0) {
       await this.moveToDeliverables(deliverableTabs);
     }
-    for (const tabId of [...agentTabsToClose, ...userTabsToRelease, ...deliverableTabs]) {
-      delete sessionState.tabOrigins[String(tabId)];
+    for (const tabId of [...agentTabsToClose, ...userTabsToRelease, ...deliverableTabs, ...handoffTabs]) {
+      if (!handoffTabs.includes(tabId)) {
+        delete sessionState.tabOrigins[String(tabId)];
+      }
       this.cursorByTabId.delete(tabId);
       this.autoCursorTimestampsByTabId.delete(tabId);
     }
@@ -536,6 +539,9 @@ class BrowserBackend {
     }
     for (const tabId of [...userTabsToRelease, ...deliverableTabs]) {
       void this.publishCursorState(tabId);
+    }
+    for (const tabId of handoffTabs) {
+      void this.hideCursorOverlay(tabId);
     }
   }
 
@@ -593,6 +599,19 @@ class BrowserBackend {
         throw new Error("executeCdp requires method");
       }
       const commandParams = params.commandParams ?? {};
+      if (typeof tabId === "number" && params.method === "Page.captureScreenshot") {
+        const shouldHide = this.hasVisibleCursorOverlay(tabId);
+        if (shouldHide) {
+          await this.setCursorCaptureHidden(tabId, true);
+        }
+        try {
+          return await chrome.debugger.sendCommand(target, params.method, commandParams);
+        } finally {
+          if (shouldHide) {
+            await this.setCursorCaptureHidden(tabId, false);
+          }
+        }
+      }
       if (typeof tabId === "number") {
         void this.syncCursorForCdp(session.sessionId, params.turn_id, tabId, params.method, commandParams);
       }
@@ -600,10 +619,50 @@ class BrowserBackend {
     });
   }
 
+  hasVisibleCursorOverlay(tabId) {
+    if (this.cursorByTabId.has(tabId)) {
+      return true;
+    }
+    for (const activeTabId of this.activeTabsBySession.values()) {
+      if (activeTabId === tabId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async setCursorCaptureHidden(tabId, hidden) {
+    try {
+      await chrome.tabs.sendMessage(tabId, {
+        type: "OPEN_BROWSER_USE_CURSOR_CAPTURE_HIDDEN",
+        hidden: hidden === true
+      });
+    } catch {}
+  }
+
+  async hideCursorOverlay(tabId) {
+    try {
+      await chrome.tabs.sendMessage(tabId, {
+        type: "OPEN_BROWSER_USE_CURSOR_STATE",
+        state: {
+          cursor: null,
+          isVisible: false,
+          sessionId: null,
+          turnId: null
+        }
+      });
+    } catch {}
+  }
+
   async syncCursorForCdp(sessionId, turnId, tabId, method, commandParams) {
     try {
       const nowMs = Date.now();
-      const times = this.autoCursorTimestampsByTabId.get(tabId) ?? { move: 0, key: 0, ensure: 0 };
+      const times = this.autoCursorTimestampsByTabId.get(tabId) ?? {
+        move: 0,
+        click: 0,
+        key: 0,
+        ensure: 0
+      };
       if (method === "Input.dispatchMouseEvent") {
         const type = commandParams?.type;
         const x = commandParams?.x;
@@ -615,10 +674,18 @@ class BrowserBackend {
         if (!isClick && type !== "mouseMoved" && type !== "mouseWheel") {
           return;
         }
-        if (!isClick && nowMs - times.move < AUTO_CURSOR_MOVE_THROTTLE_MS) {
-          return;
+        if (isClick) {
+          if (nowMs - times.click < AUTO_CURSOR_CLICK_THROTTLE_MS) {
+            return;
+          }
+          times.click = nowMs;
+          times.move = nowMs;
+        } else {
+          if (nowMs - times.move < AUTO_CURSOR_MOVE_THROTTLE_MS) {
+            return;
+          }
+          times.move = nowMs;
         }
-        times.move = nowMs;
         this.autoCursorTimestampsByTabId.set(tabId, times);
         if (!(await this.ensureCursorContentScript(sessionId, tabId))) {
           return;

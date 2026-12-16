@@ -206,13 +206,20 @@ async function run() {
     method: "Input.dispatchMouseEvent",
     commandParams: { type: "mouseMoved", x: 110, y: 160 }
   });
-  // 2. mousePressed bypasses move throttle and sets click: true
+  // 2. mousePressed bypasses move throttle and sets click: true, but throttles rapid bursts within 40ms
   await backend.executeCdp({
     session_id,
     turn_id,
     target: { tabId },
     method: "Input.dispatchMouseEvent",
     commandParams: { type: "mousePressed", x: 220, y: 330, button: "left", clickCount: 1 }
+  });
+  await backend.executeCdp({
+    session_id,
+    turn_id,
+    target: { tabId },
+    method: "Input.dispatchMouseEvent",
+    commandParams: { type: "mousePressed", x: 240, y: 350, button: "left", clickCount: 1 }
   });
   // 3. mouseReleased and (0,0) are ignored
   await backend.executeCdp({
@@ -248,7 +255,7 @@ async function run() {
   await flushMicrotasks();
 
   const cursorMoves = state.sentMessages.filter((m) => m.message?.type === "OPEN_BROWSER_USE_CURSOR");
-  assert.equal(cursorMoves.length, 2, `expected 2 cursor moves, got ${cursorMoves.length}`);
+  assert.equal(cursorMoves.length, 2, `expected 2 cursor moves (burst click throttled), got ${cursorMoves.length}`);
   assert.equal(cursorMoves[0].message.x, 100);
   assert.equal(cursorMoves[0].message.y, 150);
   assert.equal(cursorMoves[0].message.click, false);
@@ -258,6 +265,78 @@ async function run() {
 
   const focusMsgs = state.sentMessages.filter((m) => m.message?.type === "OPEN_BROWSER_USE_CURSOR_FOCUS");
   assert.equal(focusMsgs.length, 1, `expected 1 focus message, got ${focusMsgs.length}`);
+
+  // 5. After 45ms, another mousePressed succeeds
+  await new Promise((resolve) => setTimeout(resolve, 45));
+  await backend.executeCdp({
+    session_id,
+    turn_id,
+    target: { tabId },
+    method: "Input.dispatchMouseEvent",
+    commandParams: { type: "mousePressed", x: 300, y: 400, button: "left", clickCount: 1 }
+  });
+  await flushMicrotasks();
+  const cursorMovesAfter = state.sentMessages.filter((m) => m.message?.type === "OPEN_BROWSER_USE_CURSOR");
+  assert.equal(cursorMovesAfter.length, 3, `expected 3 cursor moves after 45ms, got ${cursorMovesAfter.length}`);
+  assert.equal(cursorMovesAfter[2].message.click, true);
+
+  // 6. Page.captureScreenshot hides cursor before capture and restores after (including on error)
+  const timeline = [];
+  const origSendMsg = chrome.tabs.sendMessage;
+  const origSendCmd = chrome.debugger.sendCommand;
+  chrome.tabs.sendMessage = async (id, msg) => {
+    if (msg?.type === "OPEN_BROWSER_USE_CURSOR_CAPTURE_HIDDEN") {
+      timeline.push(`hide:${msg.hidden}`);
+    }
+    return await origSendMsg(id, msg);
+  };
+  let failNextScreenshot = false;
+  chrome.debugger.sendCommand = async (target, method, commandParams) => {
+    if (method === "Page.captureScreenshot") {
+      timeline.push("cdp:screenshot");
+      if (failNextScreenshot) throw new Error("capture failed");
+    }
+    return await origSendCmd(target, method, commandParams);
+  };
+
+  await backend.executeCdp({
+    session_id,
+    turn_id,
+    target: { tabId },
+    method: "Page.captureScreenshot",
+    commandParams: { format: "png" }
+  });
+  assert.deepEqual(timeline, ["hide:true", "cdp:screenshot", "hide:false"]);
+
+  timeline.length = 0;
+  failNextScreenshot = true;
+  await assert.rejects(() =>
+    backend.executeCdp({
+      session_id,
+      turn_id,
+      target: { tabId },
+      method: "Page.captureScreenshot",
+      commandParams: { format: "png" }
+    })
+  );
+  assert.deepEqual(timeline, ["hide:true", "cdp:screenshot", "hide:false"]);
+
+  chrome.tabs.sendMessage = origSendMsg;
+  chrome.debugger.sendCommand = origSendCmd;
+
+  // 7. finalizeTabs with handoff hides the cursor overlay cleanly
+  state.sentMessages.length = 0;
+  await backend.finalizeTabs({
+    session_id,
+    turn_id,
+    keep: [{ tabId, status: "handoff" }]
+  });
+  await flushMicrotasks();
+  const handoffStates = state.sentMessages.filter(
+    (m) => m.tabId === tabId && m.message?.type === "OPEN_BROWSER_USE_CURSOR_STATE"
+  );
+  assert.ok(handoffStates.length >= 1, "expected cursor state hide message on handoff tab");
+  assert.equal(handoffStates[handoffStates.length - 1].message.state.isVisible, false);
 
   console.log("auto-cursor.test.mjs: all assertions passed");
 }
