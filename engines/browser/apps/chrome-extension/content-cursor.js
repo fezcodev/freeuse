@@ -59,6 +59,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     sendResponse({ ok: true });
     return true;
   }
+  if (message?.type === "OPEN_BROWSER_USE_CURSOR_CAPTURE_HIDDEN") {
+    const root = document.getElementById(ROOT_ID);
+    if (root) {
+      root.style.visibility = message.hidden === true ? "hidden" : "";
+    }
+    sendResponse({ ok: true });
+    return true;
+  }
   return false;
 });
 
@@ -163,10 +171,18 @@ function refreshCursorState() {
     .catch(() => {});
 }
 
+const MAX_CLICK_RIPPLES = 4;
+const FAST_MOTION_WINDOW_MS = 450;
+const FAST_MOTION_MIN_SCALE = 0.22;
+
 function spawnClickRipple(x, y) {
   const root = document.getElementById(ROOT_ID);
   if (!root || !Number.isFinite(x) || !Number.isFinite(y)) {
     return;
+  }
+  const existing = root.querySelectorAll('[data-testid="browser-agent-click-ripple"]');
+  for (let i = 0; i <= existing.length - MAX_CLICK_RIPPLES; i += 1) {
+    existing[i].remove();
   }
   const ring = document.createElement("div");
   ring.dataset.testid = "browser-agent-click-ripple";
@@ -234,7 +250,7 @@ window.visualViewport?.addEventListener("resize", () => renderState(latestState)
 window.addEventListener(
   "click",
   (event) => {
-    if (!latestState.isVisible) {
+    if (!latestState.isVisible || event.isTrusted) {
       return;
     }
     const nowMs = Date.now();
@@ -250,7 +266,7 @@ window.addEventListener(
 window.addEventListener(
   "focusin",
   (event) => {
-    if (!latestState.isVisible) {
+    if (!latestState.isVisible || event.isTrusted) {
       return;
     }
     const nowMs = Date.now();
@@ -318,6 +334,7 @@ function createCursorRenderer(root, { assetUrl, onArrived }) {
   let appearedTurnKey = null;
   let forceFirstFrame = false;
   let destroyed = false;
+  let lastMotionStartedAt = 0;
 
   const reportArrival = () => {
     if (
@@ -420,7 +437,13 @@ function createCursorRenderer(root, { assetUrl, onArrived }) {
         requestFrame();
         return;
       }
-      beginCursorMotion(model, point, state.viewportSize);
+      const motionNow = now();
+      const speedScale =
+        lastMotionStartedAt > 0
+          ? clamp((motionNow - lastMotionStartedAt) / FAST_MOTION_WINDOW_MS, FAST_MOTION_MIN_SCALE, 1)
+          : 1;
+      lastMotionStartedAt = motionNow;
+      beginCursorMotion(model, point, state.viewportSize, speedScale);
       forceFirstFrame = true;
       applyCursorTransform(parts.cursor, model);
       requestFrame();
@@ -490,15 +513,15 @@ function createCursorModel(point, visible) {
   };
 }
 
-function beginCursorMotion(model, targetPoint, viewportSize) {
+function beginCursorMotion(model, targetPoint, viewportSize, speedScale = 1) {
   model.thinkStartedAt = null;
   const startPoint = { x: model.point.x, y: model.point.y };
   if (distanceBetween(startPoint, targetPoint) <= SHORT_DISTANCE) {
-    beginScootMotion(model, startPoint, targetPoint);
+    beginScootMotion(model, startPoint, targetPoint, speedScale);
     return;
   }
   const path = choosePath({ bounds: viewportSize, end: targetPoint, start: startPoint });
-  const springParams = pathSpringParams(path);
+  const springParams = pathSpringParams(path, speedScale);
   setPositionSpring(model, adjustedPathResponse(springParams.response), springParams.dampingFraction);
   model.motion = {
     mode: "bezier",
@@ -507,9 +530,10 @@ function beginCursorMotion(model, targetPoint, viewportSize) {
   };
 }
 
-function beginScootMotion(model, startPoint, targetPoint) {
+function beginScootMotion(model, startPoint, targetPoint, speedScale = 1) {
   const scoot = scootGeometry(startPoint, targetPoint);
-  setPositionSpring(model, DEFAULT_POSITION_SPRING.response, DEFAULT_POSITION_SPRING.dampingFraction);
+  const scootResponse = Math.max(0.04, DEFAULT_POSITION_SPRING.response * clamp(speedScale, FAST_MOTION_MIN_SCALE, 1));
+  setPositionSpring(model, scootResponse, DEFAULT_POSITION_SPRING.dampingFraction);
   model.positionXSpring.target = targetPoint.x;
   model.positionYSpring.target = targetPoint.y;
   setShortestRotationTarget(model.rotationSpring, normalizeDegrees(BASE_ROTATION));
@@ -713,7 +737,7 @@ function scootStretch(progress) {
 }
 
 function adjustedPathResponse(response) {
-  return clamp(response * 0.18, 0.035, 0.12);
+  return clamp(response * 0.18, 0.02, 0.12);
 }
 
 function setPositionSpring(model, response, dampingFraction) {
@@ -893,8 +917,9 @@ function angleFromTangent(tangent) {
   return normalizeDegrees(Math.atan2(normal.y, normal.x) * (180 / Math.PI) + 90);
 }
 
-function pathSpringParams(path) {
-  return { dampingFraction: 0.9, response: pathResponse(path) };
+function pathSpringParams(path, speedScale = 1) {
+  const scale = clamp(speedScale, FAST_MOTION_MIN_SCALE, 1);
+  return { dampingFraction: 0.9, response: clamp(pathResponse(path) * scale, 0.06, 2.2) };
 }
 
 function buildPathCandidates({ bounds, config, end, start }) {
