@@ -1,0 +1,13 @@
+node_modules/
+*.tgz
+.build/
+.swiftpm/
+.DS_Store
+__pycache__/
+.env
+.env.*
+/config.json
+
+# Private development lab (directory or local symlink)
+/lab
+/benchmarks

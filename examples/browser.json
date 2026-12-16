@@ -1,0 +1,4 @@
+{
+  "apps": { "engine": "off" },
+  "tabs": { "engine": "open-browser-use", "browser": "brave" }
+}
