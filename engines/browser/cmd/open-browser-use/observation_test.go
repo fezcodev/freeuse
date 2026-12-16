@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,6 +52,7 @@ func TestObservationRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var requests atomic.Int32
 	done := make(chan struct{})
 	t.Cleanup(func() { listener.Close(); <-done })
 	const text = `x'); throw 1; //`
@@ -72,6 +74,7 @@ func TestObservationRoundTrip(t *testing.T) {
 				conn.Close()
 				return
 			}
+			requests.Add(1)
 			p := request.Params
 			if p["session_id"] != "test" || p["turn_id"] == nil {
 				t.Error("missing session")
@@ -118,6 +121,19 @@ func TestObservationRoundTrip(t *testing.T) {
 						}
 						dispatched = true
 						value = "done"
+					case waitForChange:
+						args := params["arguments"].([]any)
+						w := args[0].(map[string]any)["value"].(map[string]any)
+						if w["selector"] != "#status" || params["awaitPromise"] != true {
+							t.Error("invalid watch")
+						}
+						value = map[string]any{"status": "timeout", "elapsed_ms": 100}
+						if a := args[1].(map[string]any)["value"]; a != nil {
+							if !focused || !reflect.DeepEqual(a.([]any)[1:], []any{"second", "fill", text}) {
+								t.Error("unexpected watched action")
+							}
+							value = map[string]any{"status": "matched", "elapsed_ms": 10}
+						}
 					case waitForDOMQuiet:
 						if !dispatched || p["timeoutMs"].(float64) > 400 {
 							t.Error("bad settle order/budget")
@@ -168,6 +184,32 @@ func TestObservationRoundTrip(t *testing.T) {
 	}
 	if _, err := s.runTool("act", args); err != errStaleRef {
 		t.Fatalf("old ref: %v", err)
+	}
+	watch := map[string]any{"selector": "#status", "timeout_ms": 100}
+	result, err := s.runTool("wait_for_change", watch)
+	if err != nil || !reflect.DeepEqual(result, map[string]any{"tab_id": 7, "wait": &waitResult{Status: "timeout", ElapsedMS: 100}}) {
+		t.Fatal(result, err)
+	}
+	args["ref"], args["wait_for"], args["since"] = "second", watch, fresh["snapshot_id"]
+	requests.Store(0)
+	result, err = s.runTool("act", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := result.(map[string]any)
+	if updated["wait"].(*waitResult).Status != "matched" || updated["diff"] == nil || updated["elements"] != nil {
+		t.Fatal(updated)
+	}
+	if calls := requests.Swap(0); calls != 5 {
+		t.Fatalf("watched act: %d browser RPCs, expected 5", calls)
+	}
+	watch["since"] = updated["snapshot_id"]
+	result, err = s.runTool("wait_for_change", watch)
+	if err != nil || result.(map[string]any)["diff"] == nil {
+		t.Fatal(result, err)
+	}
+	if calls := requests.Load(); calls != 6 {
+		t.Fatalf("wait with diff: %d browser RPCs, expected 6", calls)
 	}
 }
 
