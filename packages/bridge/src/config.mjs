@@ -121,6 +121,24 @@ const oneOf = (v, list, what) => {
   return v;
 };
 
+export function normalizeBackgroundOnly(value) {
+  if (value === undefined) return { browser: false, desktop: false };
+  if (typeof value === "boolean") return { browser: value, desktop: value };
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const keys = Object.keys(value);
+    for (const k of keys) {
+      if (k !== "browser" && k !== "desktop") {
+        throw new Error(`backgroundOnly: unknown key ${JSON.stringify(k)} (expected "browser" or "desktop")`);
+      }
+      if (typeof value[k] !== "boolean") {
+        throw new Error(`backgroundOnly.${k} must be a boolean`);
+      }
+    }
+    return { browser: value.browser === true, desktop: value.desktop === true };
+  }
+  throw new Error('backgroundOnly must be a boolean or an object { browser?: boolean, desktop?: boolean }');
+}
+
 // Validates a config (either version) and adds the derived fields the server uses:
 // appsOn, tabsOn, allowApps, isAllowed(id), listed(id) and canonicalId(id).
 export function normalizeConfig(raw, { file = "config", approveAll = false, appsSupported = APPS_SUPPORTED } = {}) {
@@ -146,6 +164,11 @@ export function normalizeConfig(raw, { file = "config", approveAll = false, apps
   if (typeof cfg.engineIdleMinutes !== "number" || !(cfg.engineIdleMinutes >= 0)) throw new Error("engineIdleMinutes must be a number >= 0 (0 disables)");
   cfg.turnEndSeconds ??= 120;
   if (typeof cfg.turnEndSeconds !== "number" || !(cfg.turnEndSeconds >= 0)) throw new Error("turnEndSeconds must be a number >= 0 (0 disables)");
+  cfg.backgroundOnly = normalizeBackgroundOnly(cfg.backgroundOnly);
+  if (cfg.autoFocusEmulation !== undefined && typeof cfg.autoFocusEmulation !== "boolean") {
+    throw new Error("autoFocusEmulation must be a boolean");
+  }
+  cfg.autoFocusEmulation = cfg.autoFocusEmulation === true;
   return cfg;
 }
 

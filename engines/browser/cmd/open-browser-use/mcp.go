@@ -262,6 +262,14 @@ func mcpTools() []mcpTool {
 			}, []string{"tab_id"}),
 		},
 		{
+			Name:        "close_tab",
+			Title:       "Close Managed Tab",
+			Description: "Close a single managed browser tab without affecting other session or handoff tabs.",
+			InputSchema: objectSchema(map[string]any{
+				"tab_id": integerSchema("Optional Chrome tab id. Defaults to the current tab."),
+			}, nil),
+		},
+		{
 			Name:        "navigate",
 			Title:       "Navigate Tab",
 			Description: "Navigate a managed tab. If tab_id is omitted, uses the current tab from a prior open_tab or claim_tab call.",
@@ -303,6 +311,12 @@ func mcpTools() []mcpTool {
 					"type":        "object",
 					"description": "Chrome DevTools Protocol command parameters.",
 					"default":     map[string]any{},
+				},
+				"timeout_ms": map[string]any{
+					"type":        "integer",
+					"description": "Optional CDP timeout in milliseconds (1 to 20000, default 10000).",
+					"minimum":     1,
+					"maximum":     maxCDPTimeoutMs,
 				},
 			}, []string{"method"}),
 		},
@@ -479,8 +493,11 @@ func (server *mcpServer) runTool(name string, arguments map[string]any) (any, er
 		response, _, err := server.runner.invoke("claimUserTab", map[string]any{"tabId": tabID})
 		if err == nil {
 			server.runner.currentTabID = tabID
+			server.runner.maybeEnableFocusEmulation(tabID)
 		}
 		return response, err
+	case "close_tab":
+		return server.runCloseTabTool(arguments)
 	case "navigate":
 		return server.runNavigateTool(arguments)
 	case "wait_load":
@@ -564,6 +581,17 @@ func (server *mcpServer) runOpenTabTool(arguments map[string]any) (any, error) {
 	return response, err
 }
 
+func (server *mcpServer) runCloseTabTool(arguments map[string]any) (any, error) {
+	args := []string{}
+	if tabID, ok, err := optionalIntArg(arguments, "tab_id"); err != nil {
+		return nil, err
+	} else if ok {
+		args = append(args, "--tab-id", strconv.Itoa(tabID))
+	}
+	response, _, err := server.runner.runCloseTabAction(args)
+	return response, err
+}
+
 func (server *mcpServer) runNavigateTool(arguments map[string]any) (any, error) {
 	url, err := requiredStringArg(arguments, "url")
 	if err != nil {
@@ -622,6 +650,14 @@ func (server *mcpServer) runCDPTool(arguments map[string]any) (any, error) {
 		return nil, err
 	} else if ok {
 		args = append([]string{"--tab-id", strconv.Itoa(tabID)}, args...)
+	}
+	if timeoutMs, ok, err := optionalIntArg(arguments, "timeout_ms"); err != nil {
+		return nil, err
+	} else if ok {
+		if timeoutMs <= 0 || timeoutMs > maxCDPTimeoutMs {
+			return nil, fmt.Errorf("timeout_ms must be between 1 and %d", maxCDPTimeoutMs)
+		}
+		args = append([]string{"--timeout-ms", strconv.Itoa(timeoutMs)}, args...)
 	}
 	response, _, err := server.runner.runCDPAction(args)
 	return response, err

@@ -1124,13 +1124,16 @@ func installChromeExternalExtensionForBrowser(extensionID string, outputPath str
 	return path, nil
 }
 
+const maxCDPTimeoutMs = 20000
+
 type socketOptions struct {
-	socketPath string
-	socketDir  string
-	timeout    time.Duration
-	sessionID  string
-	browser    string
-	profile    string
+	socketPath         string
+	socketDir          string
+	timeout            time.Duration
+	sessionID          string
+	browser            string
+	profile            string
+	autoFocusEmulation bool
 }
 
 func addSocketFlags(cmd *cobra.Command, options *socketOptions) {
@@ -1143,6 +1146,7 @@ func addSocketFlags(cmd *cobra.Command, options *socketOptions) {
 	cmd.Flags().StringVar(&options.sessionID, "session-id", options.sessionID, "browser session id used for tab grouping and cleanup")
 	cmd.Flags().StringVar(&options.browser, "browser", "", "browser selector (chrome, chrome-beta, bitbrowser, or display name)")
 	cmd.Flags().StringVar(&options.profile, "profile", "", "Chrome profile selector (directory name like \"Default\" / \"Profile 1\" or display name like \"Eva\")")
+	cmd.Flags().BoolVar(&options.autoFocusEmulation, "auto-focus-emulation", false, "automatically enable Emulation.setFocusEmulationEnabled on open_tab and claim_tab")
 }
 
 func newCallCommand() *cobra.Command {
@@ -1882,8 +1886,11 @@ func (runner *actionRunner) runAction(action string, args []string) (map[string]
 		response, _, err := runner.invoke("claimUserTab", map[string]any{"tabId": tabID})
 		if err == nil {
 			runner.currentTabID = tabID
+			runner.maybeEnableFocusEmulation(tabID)
 		}
 		return response, tabID, err
+	case "close-tab":
+		return runner.runCloseTabAction(args)
 	case "navigate":
 		return runner.runNavigateAction(args)
 	case "wait-load":
@@ -1936,7 +1943,34 @@ func (runner *actionRunner) runOpenTabAction(args []string) (map[string]any, int
 		}
 		output["navigate"] = navigate["result"]
 	}
+	runner.maybeEnableFocusEmulation(tabID)
 	return map[string]any{"result": output}, tabID, nil
+}
+
+func (runner *actionRunner) runCloseTabAction(args []string) (map[string]any, int, error) {
+	tabID, err := tabIDArgOrCurrent(args, runner.currentTabID)
+	if err != nil {
+		return nil, 0, err
+	}
+	response, _, err := runner.invoke("closeTab", map[string]any{"tabId": tabID})
+	if err == nil && runner.currentTabID == tabID {
+		runner.currentTabID = 0
+	}
+	return response, tabID, err
+}
+
+func (runner *actionRunner) maybeEnableFocusEmulation(tabID int) {
+	if !runner.options.autoFocusEmulation || tabID <= 0 {
+		return
+	}
+	if err := runner.attach(tabID); err != nil {
+		return
+	}
+	_, _, _ = runner.invoke("executeCdp", map[string]any{
+		"target":        map[string]any{"tabId": tabID},
+		"method":        "Emulation.setFocusEmulationEnabled",
+		"commandParams": map[string]any{"enabled": true},
+	})
 }
 
 func (runner *actionRunner) runNavigateAction(args []string) (map[string]any, int, error) {
@@ -2043,11 +2077,23 @@ func (runner *actionRunner) runCDPAction(args []string) (map[string]any, int, er
 	if err := runner.attach(tabID); err != nil {
 		return nil, 0, err
 	}
-	return runner.invoke("executeCdp", map[string]any{
+	payload := map[string]any{
 		"target":        map[string]any{"tabId": tabID},
 		"method":        method,
 		"commandParams": commandParams,
-	})
+	}
+	timeout := runner.options.timeout
+	if timeoutMs, ok := intFlag(args, "--timeout-ms"); ok {
+		if timeoutMs <= 0 || timeoutMs > maxCDPTimeoutMs {
+			return nil, 0, fmt.Errorf("timeout_ms must be between 1 and %d", maxCDPTimeoutMs)
+		}
+		payload["timeoutMs"] = timeoutMs
+		requested := time.Duration(timeoutMs)*time.Millisecond + 2*time.Second
+		if requested > timeout {
+			timeout = requested
+		}
+	}
+	return runner.invokeWithTimeout("executeCdp", payload, timeout)
 }
 
 func (runner *actionRunner) runHistoryAction(args []string) (map[string]any, int, error) {
@@ -2151,12 +2197,19 @@ func (runner *actionRunner) attach(tabID int) error {
 }
 
 func (runner *actionRunner) invoke(method string, params map[string]any) (map[string]any, int, error) {
+	return runner.invokeWithTimeout(method, params, runner.options.timeout)
+}
+
+func (runner *actionRunner) invokeWithTimeout(method string, params map[string]any, timeout time.Duration) (map[string]any, int, error) {
 	if params == nil {
 		params = map[string]any{}
 	}
 	params["session_id"] = runner.sessionID
 	params["turn_id"] = runner.turnID
-	response, err := invokeWithProfile(runner.options.socketPath, runner.options.socketDir, runner.options.browser, runner.options.profile, method, params, runner.options.timeout)
+	if timeout <= 0 {
+		timeout = runner.options.timeout
+	}
+	response, err := invokeWithProfile(runner.options.socketPath, runner.options.socketDir, runner.options.browser, runner.options.profile, method, params, timeout)
 	return response, runner.currentTabID, err
 }
 
