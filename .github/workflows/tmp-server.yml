@@ -36,7 +36,7 @@ jobs:
       - if: runner.os == 'macOS'
         run: |
           echo "text" > /tmp/a.txt; open -b com.apple.TextEdit /tmp/a.txt; sleep 8
-          for i in 1 2; do node bench-tmp/macmem.mjs "$SLOTS" com.apple.TextEdit; done
+          for m in one two two-no-picture one-of-many many-no-picture two one; do echo "== $m"; perl -e "alarm 260; exec @ARGV" node bench-tmp/macprobe.mjs "$SLOTS" com.apple.TextEdit $m || true; pkill -f "[f]reeuse.mjs serve" || true; pkill -f "[o]pen-computer-use mcp" || true; sleep 2; done
   macos:
     strategy: { matrix: { part: [slots] } }
     name: macos

@@ -11,6 +11,7 @@ const P = ports.map(p => p.split('=')); const all = async (n, p) => { const as =
 if (what === 'turns') for (const n of [4, 5, 8, 16, 32]) for (const [p, l] of P) { const as = await all(n, p); for (let r = 0; r < +rounds; r++) for (const a of as) await a.call(); sum(`${l} | ${n} agents in turn |`, as); await end(as); }
 // 4 agents work; before each round one more connects and never calls anything.
 if (what === 'starters') for (const [p, l] of P) { const as = await all(4, p), idle = []; for (const a of as) await a.call(); for (let r = 0; r < +rounds; r++) { idle.push(await agent(p)); for (const a of as) await a.call(); } sum(`${l} | 4 working, ${rounds} connect only |`, as); await end([...as, ...idle]); }
-// More agents than slots, all at the same time, with a short pause between calls.
-if (what === 'crowd') for (const n of [5, 8, 12, 40]) for (const [p, l] of P) { const as = (await Promise.allSettled(Array.from({ length: n }, () => agent(p)))).filter(x => x.status === 'fulfilled').map(x => x.value); await Promise.all(as.map(async (a, i) => { for (let r = 0; r < +rounds; r++) { await a.call(); await sleep(100 + (i * 37 + r * 53) % 200); } })); sum(`${l} | ${n} agents at once, ${as.length} connected |`, as); await end(as); }
+// N agents already use every slot. Then others connect at the same time, and everybody calls.
+if (what === 'crowd') for (const [p, l] of P) { const slots = +l.match(/\d+/)[0]; for (const more of [2, 4]) { const as = await all(slots, p); for (const a of as) await a.call(); as.push(...await Promise.all(Array.from({ length: more }, () => agent(p))));
+  for (const a of as) { a.t = []; a.lost = 0; } await Promise.all(as.map(async (a, i) => { for (let r = 0; r < +rounds; r++) { await sleep(100 + (i * 37 + r * 53) % 400); await a.call(); } })); sum(`${l} | ${slots} at work, ${more} join, all at once |`, as); await end(as); } }
 process.exit(0);
