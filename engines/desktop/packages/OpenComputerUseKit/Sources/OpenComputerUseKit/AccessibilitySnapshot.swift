@@ -104,9 +104,6 @@ let accessibilityTreeMaxDepth = AccessibilityTreeLimits.defaultMaxDepth
 let screenshotResultMaxDimension: CGFloat = 1280
 private let windowVisibilityRecoveryDelay: TimeInterval = 0.7
 private let axWebAreaRole = "AXWebArea"
-// A lazy web engine can need up to ~2 s after the accessibility flags before its tree exists.
-private let webAreaRewalkAttempts = 30
-private let webAreaRewalkInterval: TimeInterval = 0.1
 
 /// Layer-0 windows ordered above `windowID` on screen, excluding this process
 /// (the visual cursor overlay must not count as cover).
@@ -311,17 +308,18 @@ enum SnapshotBuilder {
         // and drop it while hidden. Re-walk briefly while the window is visible;
         // when it is hidden, say so instead of waiting.
         var occlusionNote: String?
-        if lazyWebAccessibility, !renderer.hasWebArea {
-            if pinned {
-                for _ in 0..<webAreaRewalkAttempts {
-                    Thread.sleep(forTimeInterval: webAreaRewalkInterval)
-                    renderer = TreeRenderer(context: context)
-                    AXSnapshotReadCache.withSnapshot { renderer.render(rootElement) }
-                    if renderer.hasWebArea {
-                        break
-                    }
-                }
-            } else {
+        if lazyWebAccessibility {
+            WebAreaWait.shared.run(
+                for: .init(pid: app.pid, windowID: windowCapture.windowID),
+                limits: treeLimits,
+                hasWebArea: renderer.hasWebArea,
+                visible: pinned
+            ) {
+                renderer = TreeRenderer(context: context)
+                AXSnapshotReadCache.withSnapshot { renderer.render(rootElement) }
+                return renderer.hasWebArea
+            }
+            if !renderer.hasWebArea, !pinned {
                 var note = "Note: this window is covered or on another Space, so the app hides its web content and it is not in the tree. Bring the window into view once (covering it afterwards keeps working)."
                 if VirtualDisplayConfig.current.enabled {
                     note += " Alternatively, call get_app_state with window_placement=agent_display to park it on the agent's own display."

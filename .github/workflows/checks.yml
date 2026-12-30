@@ -32,7 +32,7 @@ jobs:
       - run: npm run build
       - run: npm run test:native
       - run: npm run test:smoke
-      - name: macOS display configuration and observation tests
+      - name: macOS display configuration, observation and web area tests
         if: runner.os == 'macOS'
         working-directory: engines/desktop
-        run: swift test --filter 'VirtualDisplayConfigTests|SelectiveObservationTests'
+        run: swift test --filter 'VirtualDisplayConfigTests|SelectiveObservationTests|WebAreaWaitTests'
