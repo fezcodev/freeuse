@@ -8,11 +8,11 @@ jobs:
   linux:
     strategy:
       fail-fast: false
-      matrix: { part: [gzip, slots] }
+      matrix: { part: [slots] }
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    steps: &steps
+    steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -37,9 +37,3 @@ jobs:
         run: |
           echo "text" > /tmp/a.txt; open -b com.apple.TextEdit /tmp/a.txt; sleep 8
           for m in one two two-no-picture one-of-many many-no-picture two one; do echo "== $m"; perl -e "alarm 260; exec @ARGV" node bench-tmp/macprobe.mjs "$SLOTS" com.apple.TextEdit $m || true; pkill -f "[f]reeuse.mjs serve" || true; pkill -f "[o]pen-computer-use mcp" || true; sleep 2; done
-  macos:
-    strategy: { matrix: { part: [slots] } }
-    name: macos
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps: *steps
