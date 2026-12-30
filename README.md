@@ -53,7 +53,9 @@ For remote stdio, run the following on the client, or use its arguments in the M
 node bin/freeuse.mjs connect devbox --remote-bin /path/to/freeuse/bin/freeuse.mjs --config /path/to/config.json
 ```
 
-`connect` streams MCP over SSH; it doesn't edit client settings, copy credentials or start a listener. For HTTP, `serve --config FILE` requires a separate trusted configuration containing `host`, `port` and a private `tokenFile` with an existing bearer token. Use loopback or a private encrypted network; the server does not provide TLS. Don't reuse another service's port or tunnel configuration.
+`connect` streams MCP over SSH; it doesn't edit client settings, copy credentials or start a listener. If the link dies silently, `connect` exits after 60 to 75 seconds; shorter outages keep the session. After an exit, reconnect the server in your MCP client if it doesn't do so itself. That starts a new session, which can't claim tabs that the lost one still has attached. The limit (`ServerAliveInterval=15`, `ServerAliveCountMax=4`) wins over your SSH config. With `ControlMaster`, the settings of the connection that is already open apply instead.
+
+For HTTP, `serve --config FILE` requires a separate trusted configuration containing `host`, `port` and a private `tokenFile` with an existing bearer token. Use loopback or a private encrypted network; the server does not provide TLS. Don't reuse another service's port or tunnel configuration.
 
 ## Using the tools
 

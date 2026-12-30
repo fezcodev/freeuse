@@ -9,7 +9,7 @@ SSH stdio processes read those settings before dispatch. No management requests 
 | Explicit `--https-url` | The specified Tailscale Serve HTTPS endpoint, even if the bridge binds to loopback or has tunnels. |
 | Otherwise, reverse SSH tunnel(s) | HTTP on `127.0.0.1` at the tunnel's remote port. With multiple tunnels, pass `--tunnel-name SSH_HOST` for this client. |
 | Otherwise, non-loopback listener | Direct HTTP at the configured address and port. `setup --host tailscale` selects a Tailscale IPv4 address, not HTTPS. |
-| Otherwise, `127.0.0.1` | MCP stdio over `ssh -T` using the same SSH destination and local SSH configuration, including aliases reachable over Cloudflare WARP. No client token file is needed. |
+| Otherwise, `127.0.0.1` | MCP stdio over `ssh -T` using the same SSH destination and local SSH configuration, including aliases reachable over Cloudflare WARP. A silently dead link ends after 60 to 75 seconds (`ServerAliveInterval=15`, `ServerAliveCountMax=4`); edit the entry's `args` to change that. Run `connect` again to update an older entry. No client token file is needed. |
 
 ## Use an existing Tailscale Serve endpoint
 

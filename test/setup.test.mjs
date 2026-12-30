@@ -58,6 +58,8 @@ test('remote MCP uses noninteractive SSH without forwarding or config interpolat
   assert.ok(args.includes('StrictHostKeyChecking=yes'));
   assert.ok(args.includes('BatchMode=yes'));
   assert.ok(args.includes('ForwardAgent=no'));
+  assert.ok(args.includes('ServerAliveInterval=15'));
+  assert.ok(args.includes('ServerAliveCountMax=4'));
   assert.deepEqual(args.slice(-5), ['user@devbox', '/opt/bin/freeuse', 'mcp', '--config', '/home/user/config.json']);
   for (const target of ['-V', 'bad host', 'user@-V', 'host;other']) assert.throws(() => sshArgs(target, '/config'));
   for (const path of ['~/config', '/a b', '/x;whoami', '/config\n', '/$(id)']) {

@@ -93,7 +93,8 @@ try {
   assert.equal(ssh[0].at(-2), "me@warp-alias");
   assert.match(ssh[0].at(-1), /'client-info' '--with-token' '--config' '\/remote\/bridge config.json'/);
   assert.equal(pi().warp.command, "ssh");
-  assert.deepEqual(pi().warp.args.slice(0, -1), ["-T", "-o", "BatchMode=yes", "me@warp-alias"]);
+  assert.deepEqual(pi().warp.args.slice(0, -1), ["-T", "-o", "BatchMode=yes",
+    "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "me@warp-alias"]);
   assert.match(pi().warp.args.at(-1), /'\/bin\/cub'.*'stdio' '--config' '\/remote\/bridge config.json'/);
   assert(!pi().warp.url && !pi().warp.headers && !existsSync(tokenFile("warp")));
   assert.equal(requests.length, 0);
