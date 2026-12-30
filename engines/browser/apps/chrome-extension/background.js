@@ -3,6 +3,9 @@ const NATIVE_HOST_STATUS_KEY = "OPEN_BROWSER_USE_NATIVE_HOST_STATUS";
 const SESSION_STATE_KEY = "OPEN_BROWSER_USE_SESSION_STATE";
 const WEBMCP_ENABLED_KEY = "OPEN_BROWSER_USE_WEBMCP_ENABLED";
 const RECONNECT_ALARM_NAME = "open-browser-use-native-reconnect";
+const RECONNECT_ALARM_MS = 6_000;
+const QUICK_RECONNECT_DELAYS_MS = [100, 400, 1_600];
+const STABLE_CONNECTION_MS = 10_000;
 const HEARTBEAT_ALARM_NAME = "open-browser-use-heartbeat";
 const DEFAULT_CDP_TIMEOUT_MS = 10_000;
 const MAX_CDP_TIMEOUT_MS = 20_000;
@@ -109,7 +112,7 @@ class NativeTransport {
 
   sendMessage(message) {
     if (!this.port) {
-      this.scheduleReconnect("native host disconnected");
+      // A reconnect is already scheduled. Scheduling again here would postpone its alarm.
       throw new Error("Native host is disconnected");
     }
     this.port.postMessage(message);
@@ -122,13 +125,17 @@ class NativeTransport {
     try {
       const port = chrome.runtime.connectNative(this.hostName);
       this.port = port;
-      this.reconnectAttempt = 0;
+      const connectedAt = Date.now();
       this.setStatus({ state: "connected" });
       port.onMessage.addListener((message) => {
         this.messageCallback?.(message);
       });
       port.onDisconnect.addListener(() => {
         this.port = null;
+        // Only a host that stayed up earns new quick retries, so one that crashes at start cannot loop fast.
+        if (Date.now() - connectedAt >= STABLE_CONNECTION_MS) {
+          this.reconnectAttempt = 0;
+        }
         this.scheduleReconnect(chrome.runtime.lastError?.message ?? "native host disconnected");
       });
     } catch (error) {
@@ -138,14 +145,21 @@ class NativeTransport {
   }
 
   scheduleReconnect(error) {
+    const quickDelayMs = QUICK_RECONNECT_DELAYS_MS[this.reconnectAttempt];
     this.reconnectAttempt += 1;
     this.setStatus({
       state: "reconnecting",
       error,
-      nextRetryMs: 5000,
+      nextRetryMs: quickDelayMs ?? RECONNECT_ALARM_MS,
       reconnectAttempt: this.reconnectAttempt
     });
-    chrome.alarms.create(RECONNECT_ALARM_NAME, { periodInMinutes: 0.1 }).catch(() => {});
+    if (quickDelayMs !== undefined) {
+      setTimeout(() => this.connect(), quickDelayMs);
+    }
+    // The alarm also wakes a suspended worker, which loses its timers.
+    chrome.alarms
+      .create(RECONNECT_ALARM_NAME, { periodInMinutes: RECONNECT_ALARM_MS / 60_000 })
+      .catch(() => {});
   }
 
   setStatus(status) {
