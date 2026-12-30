@@ -27,6 +27,26 @@ export const ocuChild = (cfg, label) => new McpChild({
 // open-browser-use (github.com/iFurySt/open-browser-use): browser tabs through its extension.
 export const findObu = (cfg = {}) => (cfg.obuCommand ? expand(cfg.obuCommand) : find("open-browser-use"));
 
+// CDP domains that act on the named tab only. The rest (Target, Browser, Storage, cookies) can reach further.
+const TAB_CDP = /^(Accessibility|CSS|DOM|DOMSnapshot|Emulation|Input|Page|Runtime)\.(?!bringToFront$)/;
+
+// What a browser call uses, and how many calls may use it at once. null: the call runs alone.
+// A navigation gives up after 10 s, also when it only waits for others. So the same URL loads for one
+// tab at a time, as Chrome fetches it anyway, and a site that answers one request at a time gets few.
+export function tabKeys(name, args) {
+  if (!Number.isInteger(args?.tab_id)) return null;
+  if (name === "cdp" ? !TAB_CDP.test(args.method) : !["navigate", "wait_load", "page_info"].includes(name)) return null;
+  const keys = { [`tab ${args.tab_id}`]: 1 };
+  const target = name === "navigate" ? args.url : args.method === "Page.navigate" ? args.params?.url : null;
+  if (typeof target === "string" && URL.canParse(target)) {
+    const url = new URL(target);
+    url.hash = "";
+    keys[url.href] = 1;
+    keys[`site ${url.host}`] = 3;
+  }
+  return keys;
+}
+
 // sessionId keys the tab group, so each client session gets its own and keeps it across restarts.
 export const obuChild = (cfg, label, sessionId) => new McpChild({
   name: "open-browser-use",
@@ -39,5 +59,6 @@ export const obuChild = (cfg, label, sessionId) => new McpChild({
     ...(cfg.autoFocusEmulation ? ["--auto-focus-emulation"] : []),
   ],
   label,
+  keysFor: tabKeys,
   missing: 'open-browser-use not found; run "computer-use-bridge setup" or set obuCommand in the config',
 });
