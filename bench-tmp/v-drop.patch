@@ -1,0 +1,12 @@
+diff --git a/engines/browser/apps/chrome-extension/background.js b/engines/browser/apps/chrome-extension/background.js
+index f1641db..1902288 100644
+--- a/engines/browser/apps/chrome-extension/background.js
++++ b/engines/browser/apps/chrome-extension/background.js
+@@ -1788,7 +1788,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+ });
+ chrome.debugger.onEvent.addListener((source, method, params) => {
+   backend.handleCdpEvent(source, method, params);
+-  safeSendNotification(peer, "onCDPEvent", { source, method, params });
+ });
+ backend.addDownloadChangeListener((change) => {
+   safeSendNotification(peer, "onDownloadChange", change);
