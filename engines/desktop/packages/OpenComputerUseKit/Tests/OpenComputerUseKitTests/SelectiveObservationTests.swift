@@ -26,9 +26,9 @@ final class SelectiveObservationTests: XCTestCase {
 
     func testDispatcherRequiresActualJSONBooleans() {
         let dispatcher = ComputerUseToolDispatcher()
-        for key in ["include_ax", "include_screenshot"] {
+        for (tool, key) in [("get_app_state", "include_ax"), ("get_app_state", "include_screenshot"), ("press_key", "read_back")] {
             for value: Any in ["false", 0, 1, NSNull(), [], [:]] {
-                XCTAssertThrowsError(try dispatcher.callTool(name: "get_app_state", arguments: ["app": "missing-test-app", key: value])) {
+                XCTAssertThrowsError(try dispatcher.callTool(name: tool, arguments: ["app": "missing-test-app", "key": "a", key: value])) {
                     XCTAssertTrue(String(describing: $0).contains("\(key) must be a boolean"))
                 }
             }
@@ -36,9 +36,9 @@ final class SelectiveObservationTests: XCTestCase {
     }
 
     func testSchemaHasMatchingFullDefaults() throws {
-        let tool = try XCTUnwrap(ToolDefinitions.all.first { $0.name == "get_app_state" })
-        let properties = try XCTUnwrap(tool.inputSchema["properties"] as? [String: Any])
-        for key in ["include_ax", "include_screenshot"] {
+        for (name, key) in [("get_app_state", "include_ax"), ("get_app_state", "include_screenshot"), ("press_key", "read_back")] {
+            let tool = try XCTUnwrap(ToolDefinitions.all.first { $0.name == name })
+            let properties = try XCTUnwrap(tool.inputSchema["properties"] as? [String: Any])
             let value = try XCTUnwrap(properties[key] as? [String: Any])
             XCTAssertEqual(value["type"] as? String, "boolean")
             XCTAssertEqual(value["default"] as? Bool, true)
@@ -109,6 +109,34 @@ final class SelectiveObservationTests: XCTestCase {
         }
         XCTAssertThrowsError(try service.drag(app: "fixture", fromX: 1, fromY: 1, toX: 2, toY: 2)) {
             XCTAssertTrue(String(describing: $0).contains("include_screenshot=false"))
+        }
+    }
+
+    func testPressKeySkipsReadBackOnlyWhenAsked() throws {
+        let service = ComputerUseService()
+        // Any app that runs: a fixture snapshot sends it no real key.
+        let running = try XCTUnwrap(NSWorkspace.shared.runningApplications.first)
+        let app = RunningAppDescriptor(name: "Tests", bundleIdentifier: running.bundleIdentifier,
+                                       pid: running.processIdentifier, runningApplication: running)
+        // The engine refuses to read this app, so a read-back shows up as an error.
+        let query = "com.apple.Terminal"
+        let state = FixtureAppState(windowTitle: "test", windowBounds: .init(rect: .zero), focusedIdentifier: nil, elements: [])
+        service.rememberSnapshot(SnapshotBuilder.buildFixtureSnapshot(app: app, state: state), for: query)
+        let dispatcher = ComputerUseToolDispatcher(service: service)
+        let skipped = try dispatcher.callTool(name: "press_key", arguments: ["app": query, "key": "a", "read_back": false])
+        XCTAssertFalse(skipped.isError)
+        XCTAssertEqual(skipped.primaryText, "ok")
+        XCTAssertEqual(skipped.content.count, 1)
+        for arguments: [String: Any] in [["app": query, "key": "a"], ["app": query, "key": "a", "read_back": true]] {
+            XCTAssertThrowsError(try dispatcher.callTool(name: "press_key", arguments: arguments))
+        }
+    }
+
+    func testPressKeyWithoutReadBackRefusesAnAppThatQuit() {
+        let service = ComputerUseService()
+        service.rememberSnapshot(snapshot(pid: 99_999_999), for: "gone")
+        XCTAssertThrowsError(try service.pressKey(app: "gone", key: "a", readBack: false)) {
+            XCTAssertTrue(String(describing: $0).contains("was not sent"))
         }
     }
 }
