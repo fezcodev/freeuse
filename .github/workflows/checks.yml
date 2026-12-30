@@ -9,22 +9,55 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-26]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+  # Macs at GitHub are scarce: a job waits up to 10 minutes for one, or is lost after 15.
+  changes:
+    name: what needs a Mac
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mac: ${{ steps.files.outputs.mac }}
+      swift: ${{ steps.files.outputs.swift }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+          fetch-depth: 2
+      - id: files
+        if: github.event_name == 'pull_request'
+        run: |
+          # HEAD merges the pull request into its base, the first parent.
+          git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/files"
+          mac=false swift=false
+          while IFS= read -r file; do
+            case $file in
+              # Nothing here is built on a Mac, or acts differently in its tests there.
+              *.md | engines/browser/apps/chrome-extension/* | \
+              engines/desktop/apps/OpenComputerUseLinux/* | engines/desktop/apps/OpenComputerUseWindows/*) needs=nothing ;;
+              # Go and Node code: the Mac runs it, but the Swift package does not contain it.
+              bin/* | cli/* | distribution/* | examples/* | packages/bridge/* | test/* | engines/browser/*) needs=mac mac=true ;;
+              # Everything else, so also any new place, gets the full run.
+              *) needs=everything mac=true swift=true ;;
+            esac
+            echo "$needs: $file"
+          done < "$RUNNER_TEMP/files"
+          printf 'mac=%s\nswift=%s\n' "$mac" "$swift" | tee -a "$GITHUB_OUTPUT"
+
+  linux:
+    name: check (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
           package-manager-cache: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - &go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26.x'
           cache: false
@@ -32,7 +65,27 @@ jobs:
       - run: npm run build
       - run: npm run test:native
       - run: npm run test:smoke
-      - name: macOS display configuration, observation and web area tests
-        if: runner.os == 'macOS'
-        working-directory: engines/desktop
-        run: swift test --filter 'VirtualDisplayConfigTests|SelectiveObservationTests|WebAreaWaitTests'
+
+  macos:
+    name: check (macos-26)
+    needs: changes
+    # Only a clear "false" skips: on main, or when the job above fails, everything runs.
+    if: ${{ !cancelled() && needs.changes.outputs.mac != 'false' }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *node
+      - *go
+      - run: npm test
+      - run: make browser
+      - run: npm run test:native
+      - name: Swift release build, beside the display configuration, observation and web area tests
+        if: needs.changes.outputs.swift != 'false'
+        run: |
+          make desktop & build=$!
+          swift test --package-path engines/desktop --scratch-path "$RUNNER_TEMP/swift-tests" \
+            --filter 'VirtualDisplayConfigTests|SelectiveObservationTests|WebAreaWaitTests' || tests=$?
+          wait "$build"
+          exit "${tests:-0}"
+      - run: npm run test:smoke
