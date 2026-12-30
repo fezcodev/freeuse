@@ -28,6 +28,8 @@ node bin/freeuse.mjs setup --config ~/.config/freeuse/config.json
 
 `setup` creates a browser-only config by default. Only `--extension-id` writes a native messaging manifest. Both operations accept identical files but refuse to replace different files. The manifest is named `dev.fezco.freeuse.json`. On macOS, Brave reads `~/Library/Application Support/Google/Chrome/NativeMessagingHosts`; on Linux, use `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts`. It contains the absolute browser binary path and the one allowed extension origin. Moving the checkout or changing the unpacked extension ID requires reviewing the previous manifest. To disconnect, remove the extension in Brave and remove only that FreeUse manifest.
 
+If the native host stops, the extension starts it again after 0.1 s, then 0.4 s and 1.6 s, and from then on about every 6 s. The popup shows the state and the last error.
+
 `doctor` without `--live` checks the configuration and enabled binary paths only. `--live` also probes the extension and, when app control is enabled, reads macOS permissions without opening onboarding. Exit 3 means a live check was not ready. Don't run the underlying upstream installer commands.
 
 ## Connect an agent
