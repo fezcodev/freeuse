@@ -34,7 +34,7 @@ jobs:
               *.md | engines/browser/apps/chrome-extension/* | \
               engines/desktop/apps/OpenComputerUseLinux/* | engines/desktop/apps/OpenComputerUseWindows/*) needs=nothing ;;
               # Go and Node code: the Mac runs it, but the Swift package does not contain it.
-              .github/workflows/checks.yml | bin/* | cli/* | distribution/* | examples/* | packages/bridge/* | test/* | engines/browser/*) needs=mac mac=true ;;
+              bin/* | cli/* | distribution/* | examples/* | packages/bridge/* | test/* | engines/browser/*) needs=mac mac=true ;;
               # Everything else, so also any new place, gets the full run.
               *) needs=everything mac=true swift=true ;;
             esac
