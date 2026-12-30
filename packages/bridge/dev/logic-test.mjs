@@ -354,6 +354,8 @@ setInterval(() => {}, 1000);
   let threw = false;
   try { normalizeConfig({ apps: { engine: "open-computer-use", allow: [] }, turnEndSeconds: -1 }, { appsSupported: true }); } catch (e) { threw = /turnEndSeconds/.test(e.message); }
   assert(threw && normalizeConfig({ apps: { engine: "open-computer-use", allow: [] } }, { appsSupported: true }).turnEndSeconds === 120, "turnEndSeconds defaults to 120 and must be >= 0");
+  const slots = (raw) => normalizeConfig({ tabs: { engine: "open-browser-use" }, ...raw }, { appsSupported: false }).maxSessions;
+  assert(slots({}) === 32 && slots({ maxSessions: 4 }) === 4, "32 sessions by default; a value in the config wins");
 }
 
 // 4c. Config: 0.x and 1.x files load as 2.0.
@@ -556,6 +558,9 @@ console.log(JSON.stringify(out));
   assert(oldestIdle(new Map([["a", sess(1, 1)], ["b", sess(3, 0)], ["c", sess(2, 0)]])) === "c", "eviction picks the least recently used session with no call in flight");
   assert(oldestIdle(new Map([["a", sess(1, 1)], ["b", sess(2, 2)]])) === undefined, "eviction finds nothing when every session is mid-call");
   assert(oldestIdle(new Map([["a", sess(1, 0, 1)], ["b", sess(2, 0, 0)]])) === "b", "eviction skips a session with an HTTP request in flight");
+  const used = (lastUsed) => ({ ...sess(lastUsed, 0), lastToolAt: lastUsed });
+  assert(oldestIdle(new Map([["a", used(1)], ["b", sess(3, 0)], ["c", sess(2, 0)]]), 9000) === "c", "eviction takes a session that never called a tool before one that did");
+  assert(oldestIdle(new Map([["a", used(1)], ["b", sess(8000, 0)]]), 9000) === "a", "eviction does not prefer a client that just connected");
 
   // Through the real HTTP server: oversized POSTs get 413, and eviction returns 503 while sessions
   // are mid-initialize or mid-call.

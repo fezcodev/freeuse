@@ -120,8 +120,14 @@ export class Tunnel {
   }
 }
 
-// The least recently used session with no request or call in flight, or undefined when every session is busy.
-export const oldestIdle = (sessions) => [...sessions].filter(([, s]) => !s.busy && !s.inFlight).sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0]?.[0];
+// The session to close for a new one, or undefined when every session has a request or call in flight.
+// Clients connect at start, used or not, so one that never called a tool goes before one that did.
+// The 2 seconds let a client connect and call: otherwise clients that join together close each other.
+export function oldestIdle(sessions, now = Date.now()) {
+  const unused = (s) => !s.lastToolAt && now - s.lastUsed > 2000;
+  return [...sessions].filter(([, s]) => !s.busy && !s.inFlight)
+    .sort(([, a], [, b]) => unused(b) - unused(a) || a.lastUsed - b.lastUsed)[0]?.[0];
+}
 
 // Counts bytes and decodes once at the end: a UTF-8 character can straddle chunks. null: over
 // limit. Reads to the end either way: leaving the loop early resets the socket before a 413 is sent.
