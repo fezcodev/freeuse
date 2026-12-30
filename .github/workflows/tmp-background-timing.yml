@@ -6,8 +6,16 @@ permissions:
   contents: read
 jobs:
   measure:
-    runs-on: macos-26
-    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, part: main, runs: '4 background,foreground,minimized,minimizedfront', n: 5 }
+          - { os: macos-26, part: bad, runs: '3 huge,slowdevice,manytabs,slownet,anim,drop,gap,nofocus', n: 4 }
+          - { os: ubuntu-24.04, part: main, runs: '4 background,foreground,minimized,minimizedfront', n: 5 }
+          - { os: ubuntu-24.04, part: bad, runs: '4 huge,slowdevice,manytabs,slownet,anim,drop,gap,nofocus', n: 5 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -21,23 +29,31 @@ jobs:
           make browser && make -C ../base browser
       - name: Brave
         run: |
-          u=https://github.com/brave/brave-browser/releases/download/v1.102.73/brave-v1.102.73-darwin-arm64.zip
+          if [ "$RUNNER_OS" = macOS ]; then
+            a=brave-v1.102.73-darwin-arm64.zip; sw_vers; sysctl -n hw.ncpu machdep.cpu.brand_string
+          else
+            a=brave-browser-1.102.73-linux-amd64.zip; sudo apt-get update -qq; sudo apt-get install -y -qq openbox xvfb >/dev/null; nproc
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          u=https://github.com/brave/brave-browser/releases/download/v1.102.73/$a
           curl -fsSL -o brave.zip "$u"
-          test "$(curl -fsSL "$u.sha256" | cut -c1-64)" = "$(shasum -a 256 brave.zip | cut -c1-64)"
-          ditto -xk brave.zip ../brave && ls ../brave
-          sw_vers; sysctl -n hw.ncpu machdep.cpu.brand_string
+          want="$(curl -fsSL "$u.sha256" | cut -c1-64)"
+          python3 -c "import hashlib,sys; assert hashlib.sha256(open('brave.zip','rb').read()).hexdigest()==sys.argv[1]; print('checksum ok')" "$want"
+          if [ "$RUNNER_OS" = macOS ]; then
+            ditto -xk brave.zip ../brave; c="$(ls -d "$PWD"/../brave/*.app/Contents/MacOS/* | head -1)"
+          else
+            mkdir -p ../brave; unzip -q brave.zip -d ../brave; c="$PWD/../brave/brave"; echo WM=openbox >> "$GITHUB_ENV"
+          fi
+          "$c" --version
+          { echo "CHROME=$c"; echo "FIX=$(pwd -P)"; echo "REPO=$(pwd -P)"; echo "BASE=$(cd ../base && pwd -P)"; echo CI=1; } >> "$GITHUB_ENV"
       - name: Measure
-        run: |
-          export CHROME="$(ls -d "$PWD"/../brave/*.app/Contents/MacOS/* | head -1)" BASE="$(cd ../base && pwd -P)" FIX="$(pwd -P)" CI=1
-          "$CHROME" --version
-          N=5 node bench-tmp/ab.mjs 4 background,foreground
-          N=4 node bench-tmp/ab.mjs 2 minimized,minimizedfront,huge,slowdevice,manytabs,slownet,anim,drop,gap,nofocus
+        run: N=${{ matrix.n }} node bench-tmp/ab.mjs ${{ matrix.runs }}
       - name: What the user sees
-        if: always()
+        if: matrix.part == 'main'
         run: |
-          export CHROME="$(ls -d "$PWD"/../brave/*.app/Contents/MacOS/* | head -1)" CI=1 REPO="$(pwd -P)"
-          mkdir -p shots && OUT=shots/window node bench-tmp/window.mjs || true
+          mkdir -p shots
+          OUT=shots/window node bench-tmp/window.mjs || true
           OUT=shots/images node bench-tmp/images.mjs || true
       - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: shots, path: shots, retention-days: 3 }
+        if: matrix.part == 'main'
+        with: { name: 'shots-${{ matrix.os }}', path: shots, retention-days: 3 }

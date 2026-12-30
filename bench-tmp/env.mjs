@@ -53,12 +53,13 @@ export async function start({ repo = REPO, config = {}, chromeArgs = [], urls = 
   if (display && !MAC) {
     const n = 200 + Math.floor(Math.random() * 700); env.DISPLAY = `:${n}`;
     procs.push(spawn('Xvfb', [env.DISPLAY, '-screen', '0', '1280x900x24', '-nolisten', 'tcp'], { stdio: 'ignore' })); await sleep(600);
+    if (process.env.WM) { procs.push(spawn(process.env.WM, [], { env, stdio: 'ignore' })); await sleep(500); }
   }
   if (seedProfile) await seedProfile({ profile, env, CHROME });
   const chrome = spawn(CHROME, [`--user-data-dir=${profile}`, `--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--no-first-run', '--no-default-browser-check', '--no-sandbox', '--silent-debugger-extension-api', '--password-store=basic', '--use-mock-keychain', '--disable-features=DisableLoadExtensionCommandLineSwitch', '--window-size=1280,900', ...(display ? [] : ['--headless=new']), ...chromeArgs, ...urls], { env, stdio: ['ignore', 'ignore', process.env.CHROME_LOG ? 'inherit' : 'ignore'], detached: true });
   chrome.detached = true; procs.push(chrome);
   const run = join(home, '.freeuse/run');
-  for (let i = 0; !existsSync(join(run, 'active.json')); i++) { if (i > 300) throw new Error('native host did not start'); await sleep(50); }
+  for (let i = 0; !existsSync(join(run, 'active.json')); i++) { if (i > 1200) throw new Error('native host did not start'); await sleep(50); }
   const freeuse = (args, stderr = 'ignore') => { const p = spawn(process.execPath, [join(repo, 'bin/freeuse.mjs'), ...args, '--config', cfg], { env, stdio: ['pipe', 'pipe', process.env.LOG ? 'inherit' : stderr] }); procs.push(p); return p; };
   const e = {
     dir, home, profile, env, cfg, port, token, chrome, bin, ext, run, freeuse,
