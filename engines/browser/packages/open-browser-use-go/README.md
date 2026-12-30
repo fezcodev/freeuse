@@ -69,3 +69,7 @@ func main() {
 
 Use `Client.Request(method, params)` when you need an unrestricted Browser Use
 JSON-RPC call, or `Client.ExecuteCDP` / `Browser.CDP.Call` for raw CDP commands.
+
+A request may be at most 1 MiB as JSON. The client reads events only while a
+request runs. If events pile up and it takes nothing for 30 seconds, the host
+closes the connection. Call `Close`; the next request then connects again.
