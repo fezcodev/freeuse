@@ -10,7 +10,9 @@ export function sshArgs(target, config, executable = 'freeuse') {
     throw new Error('Remote paths must be absolute and contain no spaces or shell syntax.');
   }
   return ['-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ClearAllForwardings=yes',
-    '-o', 'ForwardAgent=no', '-o', 'ForwardX11=no', '--', target, executable, 'mcp', '--config', config];
+    '-o', 'ForwardAgent=no', '-o', 'ForwardX11=no',
+    // Ends a dead link after 60 to 75 s. Less patience also ends links that TCP would still recover about 55 s in.
+    '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', '--', target, executable, 'mcp', '--config', config];
 }
 
 export function connect(target, config, executable) {

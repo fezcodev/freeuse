@@ -123,7 +123,7 @@ export async function connect(opts) {
 
   const entry = url
     ? { url, headers: { Authorization: `!echo Bearer $(cat ${tokenRef})` }, timeout: 120, description: describe(info) }
-    : { command: "ssh", args: ["-T", "-o", "BatchMode=yes", dest, remoteCommand(["stdio", ...(opts.remoteConfig ? ["--config", opts.remoteConfig] : [])], opts.remoteBin)], timeout: 180, description: describe(info) };
+    : { command: "ssh", args: ["-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", dest, remoteCommand(["stdio", ...(opts.remoteConfig ? ["--config", opts.remoteConfig] : [])], opts.remoteBin)], timeout: 180, description: describe(info) };
 
   if (opts.print) {
     say(`\npi (~/.pi/agent/mcp.json, under "mcpServers"):\n${JSON.stringify({ [name]: entry }, null, 2)}`);
