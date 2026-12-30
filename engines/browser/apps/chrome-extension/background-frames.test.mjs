@@ -9,7 +9,7 @@ const STOP = "Page.stopScreencast";
 const MOVE = "Input.dispatchMouseEvent";
 const SHOT = "Page.captureScreenshot";
 
-async function setup({ active = false, focused = false } = {}) {
+async function setup({ active = false, focused = false, platform = "X11; Linux x86_64" } = {}) {
   const sent = [];
   const timers = new Map();
   const listener = () => ({ addListener() {} });
@@ -42,6 +42,7 @@ async function setup({ active = false, focused = false } = {}) {
     clearTimeout: (id) => timers.delete(id),
     console,
     crypto,
+    navigator: { userAgent: `Mozilla/5.0 (${platform})` },
     setTimeout: (callback, ms) => (timers.set(nextTimer, { callback, ms }), nextTimer++)
   });
   const source = await readFile(new URL("background.js", import.meta.url), "utf8");
@@ -81,6 +82,13 @@ test("a tab in front of the focused window and other commands need no hold", asy
   await behind.cdp("Runtime.evaluate");
   await behind.cdp(MOVE);
   assert.deepEqual(behind.methods(), ["Runtime.evaluate", START, MOVE]);
+});
+
+test("on macOS nothing is held", async () => {
+  const { cdp, methods } = await setup({ platform: "Macintosh; Intel Mac OS X 10_15_7" });
+  await cdp(MOVE);
+  await cdp(SHOT);
+  assert.deepEqual(methods(), [MOVE, SHOT]);
 });
 
 test("a command that never answers does not keep the tab drawing", async () => {

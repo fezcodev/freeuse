@@ -15,6 +15,8 @@ const AUTO_CURSOR_CLICK_THROTTLE_MS = 40;
 const AUTO_CURSOR_KEY_THROTTLE_MS = 250;
 const AUTO_CURSOR_EVAL_ENSURE_THROTTLE_MS = 1_000;
 const FRAME_HOLD_MS = 500;
+// On macOS background tabs keep drawing by themselves.
+const BACKGROUND_TABS_STALL = /Linux/.test(globalThis.navigator?.userAgent);
 const FRAME_BOUND_CDP_METHODS = new Set([
   "Input.dispatchMouseEvent",
   "Input.dispatchTouchEvent",
@@ -688,7 +690,7 @@ class BrowserBackend {
       }
       return await chrome.debugger.sendCommand(target, params.method, commandParams);
     });
-    if (typeof tabId !== "number") {
+    if (typeof tabId !== "number" || !BACKGROUND_TABS_STALL) {
       return await run();
     }
     if (params.method === "Page.startScreencast") {
