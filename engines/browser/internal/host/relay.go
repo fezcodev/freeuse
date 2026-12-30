@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,6 +22,22 @@ import (
 )
 
 const NativeHostName = "dev.fezco.freeuse"
+
+const requestIDPrefix = "obu:"
+
+const (
+	// Chromium closes the native host when a message to the extension is longer.
+	maxExtensionMessage = 1024 * 1024
+	// A client that takes nothing for this long is dropped. Every client that
+	// waits for an answer reads all the time, so a slow one is not affected.
+	clientStallTimeout = 30 * time.Second
+	// Room for one answer of the largest size and as much in events.
+	maxClientBacklog = 2 * wire.DefaultMaxFrame
+	// How long a closing relay waits for clients to take their last answers.
+	drainTimeout = time.Second
+)
+
+var errClientBacklog = errors.New("client reads too slowly")
 
 var DefaultSocketDir = defaultSocketDir()
 
@@ -45,12 +62,23 @@ type Relay struct {
 	nextID    atomic.Int64
 	nextReqID atomic.Int64
 	writeMu   sync.Mutex
+
+	stallTimeout time.Duration
+	maxBacklog   int
 }
 
+// clientConn queues messages for its own writer, so that a client that reads
+// slowly or not at all never holds up the relay.
 type clientConn struct {
 	id   int64
 	conn net.Conn
-	mu   sync.Mutex
+	done chan struct{}
+
+	mu      sync.Mutex
+	changed *sync.Cond
+	queue   [][]byte
+	backlog int // bytes not yet taken, including the message being written
+	closing bool
 }
 
 type pendingRequest struct {
@@ -76,6 +104,9 @@ func NewRelay(config Config, stdin io.Reader, stdout io.Writer) *Relay {
 		stdout:  stdout,
 		clients: make(map[int64]*clientConn),
 		pending: make(map[string]pendingRequest),
+
+		stallTimeout: clientStallTimeout,
+		maxBacklog:   maxClientBacklog,
 	}
 }
 
@@ -113,7 +144,6 @@ func (r *Relay) Serve(ctx context.Context) error {
 	go func() {
 		<-ctx.Done()
 		_ = listener.Close()
-		r.closeClients()
 	}()
 
 	err = <-errCh
@@ -137,17 +167,18 @@ func (r *Relay) acceptLoop(ctx context.Context) error {
 			return err
 		}
 		id := r.nextID.Add(1)
-		client := &clientConn{id: id, conn: conn}
+		client := newClientConn(id, conn)
 		r.mu.Lock()
 		r.clients[id] = client
 		r.mu.Unlock()
+		go r.writeClientLoop(client)
 		go r.readClientLoop(client)
 	}
 }
 
 func (r *Relay) readClientLoop(client *clientConn) {
 	defer func() {
-		_ = client.conn.Close()
+		client.close()
 		r.mu.Lock()
 		delete(r.clients, client.id)
 		for requestID, pending := range r.pending {
@@ -184,6 +215,24 @@ func (r *Relay) readClientLoop(client *clientConn) {
 	}
 }
 
+func (r *Relay) writeClientLoop(client *clientConn) {
+	defer close(client.done)
+	defer client.close()
+	for {
+		payload, ok := client.next()
+		if !ok {
+			return
+		}
+		if err := wire.WriteFrame(stallWriter{client.conn, r.stallTimeout}, payload); err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				r.logger.Warn("dropped a client that stopped reading", "client", client.id)
+			}
+			return
+		}
+		client.taken(len(payload))
+	}
+}
+
 func (r *Relay) readExtensionLoop() error {
 	for {
 		payload, err := wire.ReadFrame(r.stdin, wire.DefaultMaxFrame)
@@ -205,7 +254,7 @@ func (r *Relay) rewriteClientRequest(payload []byte) ([]byte, string, any, error
 	if !hasID {
 		return payload, "", nil, nil
 	}
-	hostID := "obu:" + strconv.FormatInt(r.nextReqID.Add(1), 10)
+	hostID := requestIDPrefix + strconv.FormatInt(r.nextReqID.Add(1), 10)
 	message["id"] = hostID
 	forwarded, err := json.Marshal(message)
 	return forwarded, hostID, id, err
@@ -230,7 +279,10 @@ func (r *Relay) dispatchExtensionPayload(payload []byte) error {
 			if err != nil {
 				return err
 			}
-			return pending.client.write(rewritten)
+			return pending.client.enqueue(rewritten, r.maxBacklog)
+		}
+		if strings.HasPrefix(id, requestIDPrefix) {
+			return nil // The client that asked is gone, and the answer is not for the others.
 		}
 	}
 	r.broadcast(payload)
@@ -238,6 +290,12 @@ func (r *Relay) dispatchExtensionPayload(payload []byte) error {
 }
 
 func (r *Relay) writeExtension(payload []byte) error {
+	if len(payload) > maxExtensionMessage {
+		return fmt.Errorf("request not sent: it is %d bytes as JSON, and the browser accepts at most %d per request. "+
+			"Send the data in smaller parts, for example with several Runtime.evaluate calls that each append to a variable in the page. "+
+			"To upload a local file, pass its path to set_file_chooser_files instead of its content",
+			len(payload), maxExtensionMessage)
+	}
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
 	return wire.WriteFrame(r.stdout, payload)
@@ -247,7 +305,7 @@ func (r *Relay) writeClientError(client *clientConn, id any, err error) {
 	if id == nil {
 		id = nil
 	}
-	_ = client.writeJSON(map[string]any{
+	payload, marshalErr := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      id,
 		"error": map[string]any{
@@ -255,6 +313,9 @@ func (r *Relay) writeClientError(client *clientConn, id any, err error) {
 			"message": err.Error(),
 		},
 	})
+	if marshalErr == nil {
+		_ = client.enqueue(payload, r.maxBacklog)
+	}
 }
 
 func (r *Relay) broadcast(payload []byte) {
@@ -265,7 +326,9 @@ func (r *Relay) broadcast(payload []byte) {
 	}
 	r.mu.Unlock()
 	for _, client := range clients {
-		_ = client.write(payload)
+		if err := client.enqueue(payload, r.maxBacklog); errors.Is(err, errClientBacklog) {
+			r.logger.Warn("dropped a client", "client", client.id, "error", err)
+		}
 	}
 }
 
@@ -279,22 +342,107 @@ func (r *Relay) closeClients() {
 	r.pending = make(map[string]pendingRequest)
 	r.mu.Unlock()
 	for _, client := range clients {
-		_ = client.conn.Close()
+		client.finish()
+	}
+	timeout := time.After(drainTimeout)
+	for _, client := range clients {
+		select {
+		case <-client.done:
+		case <-timeout:
+			for _, client := range clients {
+				client.close()
+			}
+			return
+		}
 	}
 }
 
-func (c *clientConn) writeJSON(value any) error {
-	payload, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	return c.write(payload)
+func newClientConn(id int64, conn net.Conn) *clientConn {
+	client := &clientConn{id: id, conn: conn, done: make(chan struct{})}
+	client.changed = sync.NewCond(&client.mu)
+	return client
 }
 
-func (c *clientConn) write(payload []byte) error {
+// enqueue never blocks. A client whose backlog would exceed the limit is closed.
+func (c *clientConn) enqueue(payload []byte, limit int) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return wire.WriteFrame(c.conn, payload)
+	if c.closing {
+		return net.ErrClosed
+	}
+	if c.backlog > 0 && c.backlog+len(payload) > limit {
+		c.closeLocked()
+		return errClientBacklog
+	}
+	c.queue = append(c.queue, payload)
+	c.backlog += len(payload)
+	c.changed.Signal()
+	return nil
+}
+
+// next waits for a message. It returns false once the client is closing and the queue is empty.
+func (c *clientConn) next() ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for len(c.queue) == 0 && !c.closing {
+		c.changed.Wait()
+	}
+	if len(c.queue) == 0 {
+		return nil, false
+	}
+	payload := c.queue[0]
+	c.queue[0] = nil
+	c.queue = c.queue[1:]
+	return payload, true
+}
+
+func (c *clientConn) taken(bytes int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.backlog -= bytes
+}
+
+// finish accepts no more messages and lets the writer close the connection after the queued ones.
+func (c *clientConn) finish() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closing = true
+	c.changed.Signal()
+}
+
+func (c *clientConn) close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closeLocked()
+}
+
+func (c *clientConn) closeLocked() {
+	c.closing = true
+	c.queue = nil
+	c.changed.Signal()
+	_ = c.conn.Close()
+}
+
+// stallWriter fails when the reader takes nothing for the timeout, however long the whole write takes.
+type stallWriter struct {
+	conn    net.Conn
+	timeout time.Duration
+}
+
+func (w stallWriter) Write(payload []byte) (int, error) {
+	const chunk = 64 * 1024
+	written := 0
+	for written < len(payload) {
+		if err := w.conn.SetWriteDeadline(time.Now().Add(w.timeout)); err != nil {
+			return written, err
+		}
+		n, err := w.conn.Write(payload[written:min(written+chunk, len(payload))])
+		written += n
+		if err != nil && (n == 0 || !errors.Is(err, os.ErrDeadlineExceeded)) {
+			return written, err
+		}
+	}
+	return written, nil
 }
 
 func socketDir(configured string) string {
