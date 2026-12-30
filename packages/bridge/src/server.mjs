@@ -3,6 +3,8 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
+import { pipeline } from "node:stream";
+import { createGzip } from "node:zlib";
 import { NAME, PROTOCOL_VERSIONS, VERSION, expand, log } from "./common.mjs";
 import { Session, textResult } from "./session.mjs";
 
@@ -135,6 +137,15 @@ export async function readBody(req, limit = 1_000_000) {
   return size > limit ? null : Buffer.concat(chunks).toString("utf8");
 }
 
+// Gzip only slows a client on this machine. Reverse tunnels and proxies (Tailscale Serve) also
+// connect from this machine, but their client is remote.
+export function wantsGzip({ headers, socket }, length, tunneled = false) {
+  if (length < 8000) return false; // compressing would take longer than it saves
+  const m = /(?:^|,)\s*gzip\s*(?:;\s*q=([\d.]+)\s*)?(?:,|$)/i.exec(headers["accept-encoding"] ?? "");
+  if (!m || Number(m[1] ?? 1) === 0) return false;
+  return tunneled || headers["x-forwarded-for"] !== undefined || socket.remoteAddress !== socket.localAddress;
+}
+
 export function runHttp(cfg, serverInfo = bridgeInfo) {
   const token = Buffer.from(readFileSync(expand(cfg.tokenFile), "utf8").trim());
   if (token.length < 32) throw new Error("token must be at least 32 characters");
@@ -146,8 +157,14 @@ export function runHttp(cfg, serverInfo = bridgeInfo) {
     return given.length === token.length && timingSafeEqual(given, token);
   };
   const reply = (res, status, body, headers = {}) => {
-    res.writeHead(status, { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers });
-    res.end(body === undefined ? undefined : JSON.stringify(body));
+    const json = body === undefined ? undefined : JSON.stringify(body);
+    const gzip = json !== undefined && wantsGzip(res.req, json.length, cfg.tunnels.length > 0);
+    res.writeHead(status, { ...(json === undefined ? {} : { "Content-Type": "application/json" }), ...(gzip ? { "Content-Encoding": "gzip", Vary: "Accept-Encoding" } : {}), ...headers });
+    if (!gzip) return void res.end(json);
+    // Compresses off the main thread and sends as it goes. Higher levels cost more time than they save.
+    const gz = createGzip({ level: 1, chunkSize: 65_536 });
+    pipeline(gz, res, () => {}); // a client that hung up is not an error
+    gz.end(json);
   };
   const rpcError = (code, message, id = null) => ({ jsonrpc: "2.0", id, error: { code, message } });
   const closeSession = (sid, why) => {

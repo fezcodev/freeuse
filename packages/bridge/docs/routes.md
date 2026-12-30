@@ -11,6 +11,11 @@ SSH stdio processes read those settings before dispatch. No management requests 
 | Otherwise, non-loopback listener | Direct HTTP at the configured address and port. `setup --host tailscale` selects a Tailscale IPv4 address, not HTTPS. |
 | Otherwise, `127.0.0.1` | MCP stdio over `ssh -T` using the same SSH destination and local SSH configuration, including aliases reachable over Cloudflare WARP. A silently dead link ends after 60 to 75 seconds (`ServerAliveInterval=15`, `ServerAliveCountMax=4`); edit the entry's `args` to change that. Run `connect` again to update an older entry. No client token file is needed. |
 
+Over HTTP, results of 8 KB or more are compressed with gzip when the client's `Accept-Encoding`
+allows it. Clients on the server's own machine get them uncompressed, because there it only costs
+time. Configured tunnels and Tailscale Serve count as remote; a forward you open yourself with
+`ssh -L` does not (use `ssh -C` there).
+
 ## Use an existing Tailscale Serve endpoint
 
 ```sh
