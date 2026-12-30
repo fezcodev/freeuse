@@ -1133,18 +1133,20 @@ public final class ComputerUseService {
         return (focused as! AXUIElement)
     }
 
-    public func pressKey(app query: String, key: String, keyMethod: KeyMethod = .auto) throws -> ToolCallResult {
+    public func pressKey(app query: String, key: String, keyMethod: KeyMethod = .auto, readBack: Bool = true) throws -> ToolCallResult {
         let snapshot = try currentSnapshot(for: query)
+        if !readBack { try requireStillRunning(snapshot) }
         if snapshot.mode == .fixture {
             try requireAutoKeyMethodForFixture(keyMethod)
             try FixtureBridge.post(FixtureCommand(kind: "press_key", identifier: "fixture-key-capture", value: key))
             Thread.sleep(forTimeInterval: 0.15)
-            return try actionResult(for: query)
+            return readBack ? try actionResult(for: query) : .text("ok")
         }
 
         if keyMethod == .skyKey {
             let target = try skyKeyTarget(for: snapshot)
             try InputSimulation.pressKeyWithSkyLight(key, windowID: target.windowID, pid: target.pid)
+            guard readBack else { return .text("ok") }
             return snapshotResult(
                 for: try refreshSnapshot(for: query, recoveryPolicy: keyActionSnapshotRecoveryPolicy(for: keyMethod)),
                 style: .actionResult
@@ -1152,7 +1154,19 @@ public final class ComputerUseService {
         }
 
         try InputSimulation.pressKey(key, pid: snapshot.app.pid)
-        return try actionResult(for: query)
+        return readBack ? try actionResult(for: query) : .text("ok")
+    }
+
+    /// A read-back finds the app again after every key. Without one, keys would keep going to a
+    /// remembered pid after the app quit, and to whatever process has that pid next.
+    private func requireStillRunning(_ snapshot: AppSnapshot) throws {
+        let app = snapshot.app
+        guard let running = NSRunningApplication(processIdentifier: app.pid), !running.isTerminated,
+              running.bundleIdentifier == app.bundleIdentifier,
+              running.launchDate == app.runningApplication.launchDate
+        else {
+            throw ComputerUseError.stateUnavailable("\(app.name) quit or restarted, so the key was not sent. Run get_app_state again.")
+        }
     }
 
     private func requireAutoKeyMethodForFixture(_ keyMethod: KeyMethod) throws {

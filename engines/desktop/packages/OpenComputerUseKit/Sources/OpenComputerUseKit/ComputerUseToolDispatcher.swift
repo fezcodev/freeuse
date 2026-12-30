@@ -76,8 +76,8 @@ public final class ComputerUseToolDispatcher {
                 ),
                 windowPlacement: try parseWindowPlacement(optionalString("window_placement", in: arguments)),
                 observation: SnapshotObservationOptions(
-                    includeAX: try strictObservationBool("include_ax", in: arguments),
-                    includeScreenshot: try strictObservationBool("include_screenshot", in: arguments)
+                    includeAX: try strictBool("include_ax", in: arguments),
+                    includeScreenshot: try strictBool("include_screenshot", in: arguments)
                 )
             )
         case "click":
@@ -121,7 +121,8 @@ public final class ComputerUseToolDispatcher {
             return try service.pressKey(
                 app: requireString("app", in: arguments),
                 key: requireString("key", in: arguments),
-                keyMethod: try parseKeyMethod(optionalString("key_method", in: arguments))
+                keyMethod: try parseKeyMethod(optionalString("key_method", in: arguments)),
+                readBack: try strictBool("read_back", in: arguments)
             )
         case "set_value":
             return try service.setValue(
@@ -165,7 +166,7 @@ public final class ComputerUseToolDispatcher {
         return value
     }
 
-    private func strictObservationBool(_ key: String, in arguments: [String: Any]) throws -> Bool {
+    private func strictBool(_ key: String, in arguments: [String: Any]) throws -> Bool {
         guard let value = arguments[key] else { return true }
         guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
             throw ComputerUseError.invalidArguments("\(key) must be a boolean")

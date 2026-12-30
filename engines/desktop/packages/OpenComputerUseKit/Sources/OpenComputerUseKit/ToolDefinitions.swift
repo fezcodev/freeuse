@@ -152,6 +152,7 @@ public enum ToolDefinitions {
                     "app": stringProperty(description: "App name or bundle identifier"),
                     "key": stringProperty(description: "Key or key combination to press"),
                     "key_method": keyMethodProperty(),
+                    "read_back": ["type": "boolean", "default": true, "description": "Return the app's state after the key. For a series of keys, pass false: it returns only \"ok\", without accessibility tree or screenshot, and is much faster. \"ok\" means that the key was sent, not that the app took it. Call get_app_state after the last key, and before using element indexes or screenshot coordinates."],
                 ],
                 required: ["app", "key"]
             )
