@@ -51,6 +51,9 @@ async function setup({ active = false, focused = false, platform = "X11; Linux x
   const ids = { session_id: "s", turn_id: "t" };
   (await backend.store.getSession("s")).chromeGroupId = 3;
   await backend.attach({ ...ids, tabId: 1 });
+  // Focus has its own tests, in input-focus.test.mjs.
+  await backend.executeCdp({ ...ids, method: "Emulation.setFocusEmulationEnabled", target: { tabId: 1 } });
+  sent.length = 0;
   return {
     cdp: (method, extra) => backend.executeCdp({ ...ids, method, target: { tabId: 1 }, ...extra }),
     detach: () => onDetach({ tabId: 1 }),

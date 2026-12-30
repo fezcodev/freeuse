@@ -319,6 +319,7 @@ class BrowserBackend {
     this.liveSessionIds = new Set();
     this.cursorByTabId = new Map();
     this.autoCursorTimestampsByTabId = new Map();
+    this.focusSetTabIds = new Set();
     this.frameHoldsByTabId = new Map();
     this.clientScreencastTabIds = new Set();
     this.downloadFilenamesById = new Map();
@@ -333,6 +334,7 @@ class BrowserBackend {
     chrome.debugger.onDetach.addListener((source) => {
       if (typeof source.tabId === "number") {
         this.attachedTabs.delete(source.tabId);
+        this.focusSetTabIds.delete(source.tabId);
         this.forgetFrames(source.tabId);
       }
     });
@@ -659,6 +661,7 @@ class BrowserBackend {
       if (!this.attachedTabs.has(tabId)) {
         throw new Error("Debugger unattached");
       }
+      this.focusBeforeInput(tabId, params.method);
     }
     const timeoutMs =
       typeof params.timeoutMs === "number" && params.timeoutMs > 0
@@ -706,6 +709,19 @@ class BrowserBackend {
       return await run();
     }
     return await this.withFrames(tabId, run);
+  }
+
+  // Without focus a background tab answers a mouse command only after 5 seconds, and the wheel never.
+  // Not awaited: the debugger runs a tab's commands in order. The client's own choice stands.
+  focusBeforeInput(tabId, method) {
+    if (method === "Emulation.setFocusEmulationEnabled") {
+      this.focusSetTabIds.add(tabId);
+    } else if (method?.startsWith("Input.") && !this.focusSetTabIds.has(tabId)) {
+      this.focusSetTabIds.add(tabId);
+      chrome.debugger
+        .sendCommand({ tabId }, "Emulation.setFocusEmulationEnabled", { enabled: true })
+        .catch(() => {});
+    }
   }
 
   async isInFront(tab) {
@@ -1550,6 +1566,7 @@ class BrowserBackend {
       await chrome.debugger.detach({ tabId });
     } finally {
       this.attachedTabs.delete(tabId);
+      this.focusSetTabIds.delete(tabId);
       this.forgetFrames(tabId);
       for (const [fileChooserId, chooser] of this.fileChoosersById) {
         if (chooser.tabId === tabId) {
