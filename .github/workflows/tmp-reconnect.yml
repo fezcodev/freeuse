@@ -1,0 +1,59 @@
+name: Temporary reconnect timing
+on:
+  push:
+    branches: [freeuse/reconnect-the-browser-at-once]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, runs: 'kill:4 suspend:4 killstop:3 busy:3' }
+          - { os: ubuntu-24.04, runs: 'crash:3 missing:3 healthy:2 crashstop:1' }
+          - { os: macos-26, runs: 'kill:2' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with: { node-version: 24, package-manager-cache: false }
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with: { go-version: '1.26.x', cache: false }
+      - name: Build base and fix
+        run: |
+          git worktree add ../base origin/main
+          make browser && make -C ../base browser
+          git diff --stat origin/main -- engines packages cli
+      - name: Brave
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            a=brave-v1.102.73-darwin-arm64.zip; sw_vers; sysctl -n hw.ncpu machdep.cpu.brand_string
+          else
+            a=brave-browser-1.102.73-linux-amd64.zip; sudo apt-get update -qq; sudo apt-get install -y -qq xvfb >/dev/null; nproc; grep -m1 'model name' /proc/cpuinfo
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          u=https://github.com/brave/brave-browser/releases/download/v1.102.73/$a
+          curl -fsSL -o ../brave.zip "$u"
+          want="$(curl -fsSL "$u.sha256" | cut -c1-64)"
+          python3 -c "import hashlib,sys; assert hashlib.sha256(open('../brave.zip','rb').read()).hexdigest()==sys.argv[1]; print('checksum ok')" "$want"
+          if [ "$RUNNER_OS" = macOS ]; then
+            ditto -xk ../brave.zip ../brave; c="$(ls -d "$PWD"/../brave/*.app/Contents/MacOS/* | head -1)"
+          else
+            mkdir -p ../brave; unzip -q ../brave.zip -d ../brave; c="$PWD/../brave/brave"
+          fi
+          "$c" --version
+          { echo "CHROME=$c"; echo "FIX=$(pwd -P)"; echo "BASE=$(cd ../base && pwd -P)"; echo CI=1; } >> "$GITHUB_ENV"
+      - name: Measure
+        run: |
+          for x in ${{ matrix.runs }}; do
+            for ((i = 1; i <= ${x#*:}; i++)); do
+              if ((i % 2)); then order="before after"; else order="after before"; fi
+              for v in $order; do
+                node bench-tmp/reconnect.mjs "${x%:*}" "$v"
+                sleep 2; left=$(ps -eo args= | grep -E 'brave|Xvfb|open-browser-use|freeuse.mjs' | grep -v grep | wc -l); [ $left = 0 ] || echo "left: $left processes"
+              done
+            done
+          done
