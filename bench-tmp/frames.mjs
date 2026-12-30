@@ -1,6 +1,6 @@
 // One scenario, one build. Prints JSON of raw ms per operation. Env: REPO, CHROME, SCENARIO, N.
 import { start, pages, words, sleep } from './env.mjs';
-import { execFileSync } from 'node:child_process'; import { readFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process'; import { readFileSync } from 'node:fs';
 const sh = (s) => execFileSync('bash', ['-c', s]).toString();
 // CPU milliseconds used so far by the browser's process group
 const cpuOf = (e) => sh('ps -A -o pgid= -o pid= -o time=').split('\n').map((l) => l.trim().split(/\s+/)).filter((x) => +x[0] === e.chrome.pid).reduce((n, x) => { if (process.platform === 'linux') { try { const f = readFileSync(`/proc/${x[1]}/stat`, 'utf8').split(') ')[1].split(' '); return n + (+f[11] + +f[12]) * 10; } catch { return n; } } return n + x[2].split(':').reduce((a, b) => a * 60 + +b, 0) * 1000; }, 0);
@@ -10,8 +10,8 @@ const nojs = js.replace('(function f(){raf++;requestAnimationFrame(f)})();', '')
 const body = (n) => `<!doctype html><title>t</title><style>#h{position:fixed;left:200px;top:150px;width:200px;height:80px;background:#0a0}#h:hover{background:#f00}</style><div id=h></div>${Array.from({ length: n }, (_, i) => `<div><p>${words(40, i + 1)}</p></div>`).join('')}`;
 const web = await pages({ '/': nojs + body(60), '/huge': nojs + body(8000), '/anim': js + `<style>@keyframes a{to{transform:translateX(500px)}}#a{width:50px;height:50px;background:red;animation:a 1s infinite alternate}</style><div id=a></div>` + body(20),
   '/slow': (q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.write(nojs + body(60)); }, '/tiny': '<title>x</title>hi' });
-const e = await start({ config: { autoFocusEmulation: S !== 'nofocus' }, chromeArgs: S.startsWith('minimized') ? ['--remote-debugging-port=0'] : [] });
-const out = { scenario: S, ms: {}, err: {} };
+const e = await start({ config: { autoFocusEmulation: S !== 'nofocus' }, chromeArgs: /^(minimized|covered)/.test(S) ? ['--remote-debugging-port=0'] : [] });
+let cover; const out = { scenario: S, ms: {}, err: {} };
 try {
   const c = await e.mcp();
   if (S === 'manytabs') for (let i = 0; i < 60; i++) await c.call('open_tab', { url: web.url + '/tiny' });
@@ -21,12 +21,15 @@ try {
   const cdp = async (m, p) => { const r = await raw(m, p); if (r.error) throw new Error(r.error.message); return r.result; };
   const ev = async (expression) => (await cdp('Runtime.evaluate', { expression, returnByValue: true })).result.value;
   if (S === 'foreground') { await cdp('Page.bringToFront'); await sleep(500); }
-  if (S.startsWith('minimized')) {
-    if (S === 'minimizedfront') { await cdp('Page.bringToFront'); await sleep(500); }
+  if (/^(minimized|covered)/.test(S)) {
+    if (S.endsWith('front')) { await cdp('Page.bringToFront'); await sleep(500); }
     const [port, path] = readFileSync(e.profile + '/DevToolsActivePort', 'utf8').split('\n'); const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`); await new Promise((r) => (ws.onopen = r));
     const q = (id, method, params) => new Promise((r) => { ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (d.id === id) r(d.result ?? d.error); }); ws.send(JSON.stringify({ id, method, params })); });
     const { targetInfos } = await q(1, 'Target.getTargets', {}); const { windowId } = await q(2, 'Browser.getWindowForTarget', { targetId: targetInfos.find((x) => x.type === 'page' && x.url.startsWith(web.url)).targetId });
-    await q(3, 'Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } }); await sleep(1500); out.window = (await q(4, 'Browser.getWindowBounds', { windowId })).bounds?.windowState;
+    if (S.startsWith('minimized')) { const st = async (i) => (await q(i, 'Browser.getWindowBounds', { windowId })).bounds?.windowState; if ((await st(3)) !== 'normal') { await q(4, 'Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } }); await sleep(1500); } out.set = await q(5, 'Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } }); await sleep(3000); out.window = await st(6); }
+    else { cover = spawn(process.env.COVER, { stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise((r) => cover.stdout.once('data', r)); await sleep(3000); if (process.env.SHOT) sh(`screencapture -x '${process.env.SHOT}-${S}.png'`); }
+    // Proof of the state: what a tab without focus emulation sees
+    const u = targetInfos.find((x) => x.type === 'page' && x.url === 'about:blank'); if (u) { const { sessionId } = await q(7, 'Target.attachToTarget', { targetId: u.targetId, flatten: true }); const v = new Promise((r) => ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (d.id === 8) r(d.result?.result?.value); })); ws.send(JSON.stringify({ id: 8, sessionId, method: 'Runtime.evaluate', params: { expression: 'document.visibilityState' } })); out.userTab = await v; await q(9, 'Target.detachFromTarget', { sessionId }); }
   }
   if (S === 'slowdevice') await cdp('Emulation.setCPUThrottlingRate', { rate: 6 });
   await sleep(1500);
@@ -54,5 +57,5 @@ try {
     if (S === 'foreground') out.focusedWindow = true;
     out.page = await ev('JSON.stringify([ev,Math.round(scrollY),getComputedStyle(h).backgroundColor,document.visibilityState])');
   }
-} catch (x) { out.fatal = x.message; } finally { await e.stop(); web.close(); }
+} catch (x) { out.fatal = x.message; } finally { cover?.kill('SIGKILL'); await e.stop(); web.close(); }
 console.log(JSON.stringify(out)); process.exit(0);

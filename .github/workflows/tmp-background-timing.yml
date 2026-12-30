@@ -10,10 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-26, part: main, runs: '4 background,foreground,minimized,minimizedfront', n: 5 }
-          - { os: macos-26, part: bad, runs: '3 huge,slowdevice,manytabs,slownet,anim,drop,gap,nofocus', n: 4 }
-          - { os: ubuntu-24.04, part: main, runs: '4 background,foreground,minimized,minimizedfront', n: 5 }
-          - { os: ubuntu-24.04, part: bad, runs: '4 huge,slowdevice,manytabs,slownet,anim,drop,gap,nofocus', n: 5 }
+          - { os: macos-26, part: main, runs: '3 background,minimized,minimizedfront,covered,coveredfront', n: 5 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -47,13 +44,16 @@ jobs:
           "$c" --version
           { echo "CHROME=$c"; echo "FIX=$(pwd -P)"; echo "REPO=$(pwd -P)"; echo "BASE=$(cd ../base && pwd -P)"; echo CI=1; } >> "$GITHUB_ENV"
       - name: Measure
-        run: N=${{ matrix.n }} node bench-tmp/ab.mjs ${{ matrix.runs }}
+        run: |
+          mkdir -p shots; swiftc -o cover bench-tmp/cover.swift
+          COVER="$PWD/cover" SHOT="$PWD/shots/state" N=${{ matrix.n }} node bench-tmp/ab.mjs ${{ matrix.runs }}
       - name: What the user sees
         if: matrix.part == 'main'
         run: |
           mkdir -p shots
           OUT=shots/window node bench-tmp/window.mjs || true
           OUT=shots/images node bench-tmp/images.mjs || true
+          REPO=$BASE OUT=shots/images-base node bench-tmp/images.mjs || true
       - uses: actions/upload-artifact@v4
         if: matrix.part == 'main'
         with: { name: 'shots-${{ matrix.os }}', path: shots, retention-days: 3 }
