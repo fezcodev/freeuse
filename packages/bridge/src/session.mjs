@@ -64,15 +64,16 @@ export function buildObuInstructions(cfg = {}) {
   if (browserBgOnly && autoFocus) {
     focusLine = "- Work in background tabs: Page.bringToFront and Target.activateTarget are refused. Focus emulation (Emulation.setFocusEmulationEnabled) is enabled automatically on open_tab and claim_tab.";
   } else if (browserBgOnly) {
-    focusLine = "- Work in background tabs: Page.bringToFront and Target.activateTarget are refused. Send Emulation.setFocusEmulationEnabled {enabled: true} before CDP mouse or keyboard input.";
+    focusLine = "- Work in background tabs: Page.bringToFront and Target.activateTarget are refused. Focus emulation (Emulation.setFocusEmulationEnabled) is enabled automatically before CDP mouse or keyboard input.";
   } else if (autoFocus) {
     focusLine = "- Focus emulation (Emulation.setFocusEmulationEnabled) is enabled automatically on open_tab and claim_tab; avoid stealing focus on a user's active browser unless working in a dedicated agent browser.";
   } else {
-    focusLine = "- Work in background tabs on shared machines: avoid Page.bringToFront or Target.activateTarget unless working in a dedicated agent browser. Send Emulation.setFocusEmulationEnabled {enabled: true} before CDP mouse or keyboard input.";
+    focusLine = "- Work in background tabs on shared machines: avoid Page.bringToFront or Target.activateTarget unless working in a dedicated agent browser. Focus emulation (Emulation.setFocusEmulationEnabled) is enabled automatically before CDP mouse or keyboard input.";
   }
   return [
     "Browser tab tools (open-browser-use) control tabs in the remote browser inside a tab group dedicated to this MCP session (no session ID or profile arguments needed).",
     focusLine,
+    "- After about 5 minutes without a call on a tab, that automatic focus emulation goes off until your next call: the page counts as hidden, and its timers and animations slow down or stop. If a page has to keep working while you make no calls, send cdp Emulation.setFocusEmulationEnabled {enabled: true} for it yourself: then it stays on until you turn it off, close the tab or call finalize_tabs.",
     "- Start with name_session (e.g. \"<task> - OBU\") and check user_tabs before opening anything; claim_tab a clearly matching existing, orphaned, or handoff tab instead of opening a duplicate, otherwise open_tab then wait_load. Use close_tab to close a single managed tab without affecting sibling tabs.",
     "- Read with page_info or cdp Runtime.evaluate (returnByValue: true). Batch multi-step flows in one script or run_action_plan (open-tab, wait-load, page-info, cdp, close-tab, finalize-tabs). cdp defaults to a 10s timeout and accepts timeout_ms up to 20000 for slow calls. CDP mouse and keyboard input animates the on-page cursor automatically (no separate move_mouse needed).",
     "- End every turn/task that used tabs with one finalize_tabs as the last tab call: keep: [] closes agent tabs and releases claimed tabs; keep entries with status \"deliverable\" or \"handoff\" preserve tabs. Finalizing also detaches the debugger banner.",

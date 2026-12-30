@@ -1,6 +1,7 @@
 const NATIVE_HOST_NAME = "dev.fezco.freeuse";
 const NATIVE_HOST_STATUS_KEY = "OPEN_BROWSER_USE_NATIVE_HOST_STATUS";
 const SESSION_STATE_KEY = "OPEN_BROWSER_USE_SESSION_STATE";
+const FOCUS_STATE_KEY = "OPEN_BROWSER_USE_FOCUS_STATE";
 const WEBMCP_ENABLED_KEY = "OPEN_BROWSER_USE_WEBMCP_ENABLED";
 const RECONNECT_ALARM_NAME = "open-browser-use-native-reconnect";
 const RECONNECT_ALARM_MS = 6_000;
@@ -18,6 +19,7 @@ const AUTO_CURSOR_CLICK_THROTTLE_MS = 40;
 const AUTO_CURSOR_KEY_THROTTLE_MS = 250;
 const AUTO_CURSOR_EVAL_ENSURE_THROTTLE_MS = 1_000;
 const FRAME_HOLD_MS = 500;
+const FOCUS_IDLE_MS = 5 * 60_000;
 // On macOS background tabs keep drawing by themselves.
 const BACKGROUND_TABS_STALL = /Linux/.test(globalThis.navigator?.userAgent);
 const FRAME_BOUND_CDP_METHODS = new Set([
@@ -333,7 +335,8 @@ class BrowserBackend {
     this.liveSessionIds = new Set();
     this.cursorByTabId = new Map();
     this.autoCursorTimestampsByTabId = new Map();
-    this.focusSetTabIds = new Set();
+    this.focusByTabId = new Map();
+    this.focusReady = this.loadFocus();
     this.frameHoldsByTabId = new Map();
     this.clientScreencastTabIds = new Set();
     this.downloadFilenamesById = new Map();
@@ -348,7 +351,7 @@ class BrowserBackend {
     chrome.debugger.onDetach.addListener((source) => {
       if (typeof source.tabId === "number") {
         this.attachedTabs.delete(source.tabId);
-        this.focusSetTabIds.delete(source.tabId);
+        void this.focusReady.then(() => this.setFocus(source.tabId, null));
         this.forgetFrames(source.tabId);
       }
     });
@@ -675,7 +678,7 @@ class BrowserBackend {
       if (!this.attachedTabs.has(tabId)) {
         throw new Error("Debugger unattached");
       }
-      this.focusBeforeInput(tabId, params.method);
+      this.focusBeforeInput(tabId, params.method, params.automatic === true);
     }
     const timeoutMs =
       typeof params.timeoutMs === "number" && params.timeoutMs > 0
@@ -727,14 +730,60 @@ class BrowserBackend {
 
   // Without focus a background tab answers a mouse command only after 5 seconds, and the wheel never.
   // Not awaited: the debugger runs a tab's commands in order. The client's own choice stands.
-  focusBeforeInput(tabId, method) {
+  focusBeforeInput(tabId, method, automatic) {
     if (method === "Emulation.setFocusEmulationEnabled") {
-      this.focusSetTabIds.add(tabId);
-    } else if (method?.startsWith("Input.") && !this.focusSetTabIds.has(tabId)) {
-      this.focusSetTabIds.add(tabId);
-      chrome.debugger
-        .sendCommand({ tabId }, "Emulation.setFocusEmulationEnabled", { enabled: true })
-        .catch(() => {});
+      if (!automatic) {
+        this.setFocus(tabId, "client");
+      } else if (this.focusByTabId.get(tabId)?.state !== "client") {
+        this.setFocus(tabId, "on");
+      }
+    } else if (method?.startsWith("Input.") && !this.focusByTabId.has(tabId)) {
+      this.switchFocus(tabId, true);
+    }
+  }
+
+  // The debugger and its focus emulation outlive this worker, so a restarted one has to know about them.
+  async loadFocus() {
+    const stored = await chrome.storage.session?.get(FOCUS_STATE_KEY).catch(() => {});
+    for (const [tabId, state] of stored?.[FOCUS_STATE_KEY] ?? []) {
+      this.focusByTabId.set(tabId, { state, usedAt: Date.now() });
+    }
+  }
+
+  // "on" and "released" are FreeUse's own, "client" is the client's choice, null forgets the tab.
+  setFocus(tabId, state) {
+    if (state) {
+      this.focusByTabId.set(tabId, { state, usedAt: Date.now() });
+    } else if (!this.focusByTabId.delete(tabId)) {
+      return;
+    }
+    const states = [...this.focusByTabId].map(([id, focus]) => [id, focus.state]);
+    chrome.storage.session?.set({ [FOCUS_STATE_KEY]: states }).catch(() => {});
+  }
+
+  switchFocus(tabId, enabled) {
+    this.setFocus(tabId, enabled ? "on" : "released");
+    chrome.debugger
+      .sendCommand({ tabId }, "Emulation.setFocusEmulationEnabled", { enabled })
+      .catch(() => {});
+  }
+
+  async useTab(tabId) {
+    await this.focusReady;
+    const focus = this.focusByTabId.get(tabId);
+    if (focus?.state === "released") {
+      this.switchFocus(tabId, true);
+    } else if (focus) {
+      focus.usedAt = Date.now();
+    }
+  }
+
+  // With focus a background tab runs at full speed, also when its agent is gone.
+  releaseIdleTabs() {
+    for (const [tabId, focus] of this.focusByTabId) {
+      if (focus.state === "on" && Date.now() - focus.usedAt >= FOCUS_IDLE_MS) {
+        this.switchFocus(tabId, false);
+      }
     }
   }
 
@@ -1476,6 +1525,7 @@ class BrowserBackend {
     if (!tab) {
       throw new Error(`Tab ${tabId} is not part of browser session ${session.sessionId}`);
     }
+    await this.useTab(tabId);
     return tab;
   }
 
@@ -1580,7 +1630,7 @@ class BrowserBackend {
       await chrome.debugger.detach({ tabId });
     } finally {
       this.attachedTabs.delete(tabId);
-      this.focusSetTabIds.delete(tabId);
+      this.setFocus(tabId, null);
       this.forgetFrames(tabId);
       for (const [fileChooserId, chooser] of this.fileChoosersById) {
         if (chooser.tabId === tabId) {
@@ -1869,6 +1919,7 @@ function startHeartbeat(peer, backend) {
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === HEARTBEAT_ALARM_NAME) {
       safeSendNotification(peer, "heartbeat", { at: new Date().toISOString() });
+      backend.releaseIdleTabs();
       void backend.getInfo().catch(() => {});
     }
   });

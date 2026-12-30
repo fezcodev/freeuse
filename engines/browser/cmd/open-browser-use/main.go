@@ -1970,6 +1970,8 @@ func (runner *actionRunner) maybeEnableFocusEmulation(tabID int) {
 		"target":        map[string]any{"tabId": tabID},
 		"method":        "Emulation.setFocusEmulationEnabled",
 		"commandParams": map[string]any{"enabled": true},
+		// The extension may switch it off again while the tab is idle. A client's own call stands.
+		"automatic": true,
 	})
 }
 

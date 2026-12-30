@@ -147,10 +147,10 @@ func TestMCPCloseTabTimeoutAndAutoFocus(t *testing.T) {
 			target, _ := params["target"].(map[string]any)
 			tabID, _ := numberAsInt(target["tabId"])
 			if cdpMethod == "Emulation.setFocusEmulationEnabled" && tabID == 55 {
-				sawOpenFocus = true
+				sawOpenFocus = params["automatic"] == true
 			}
 			if cdpMethod == "Emulation.setFocusEmulationEnabled" && tabID == 77 {
-				sawClaimFocus = true
+				sawClaimFocus = params["automatic"] == true
 			}
 			if cdpMethod == "Runtime.evaluate" {
 				if ms, ok := numberAsInt(params["timeoutMs"]); ok && ms == 15000 {
