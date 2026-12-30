@@ -1,0 +1,45 @@
+name: Temporary HTTP server measurements
+on:
+  push:
+    branches: [freeuse/smaller-results-and-more-agent-sessions-bench]
+permissions:
+  contents: read
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix: { part: [gzip, slots] }
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps: &steps
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with: { node-version: 24, package-manager-cache: false }
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with: { go-version: '1.26.x', cache: false }
+      - name: Build
+        run: |
+          D=$(dirname "$PWD"); H=origin/freeuse/smaller-results-and-more-agent-sessions
+          for v in "base $(git merge-base origin/main $H)" "gzip $H" "slots $H-2"; do set -- $v; git worktree add -q --detach "$D/$1" $2; git -C "$D/$1" log --oneline -1; make -C "$D/$1" browser; done
+          echo "BASE=$D/base" >> "$GITHUB_ENV"; echo "GZIP=$D/gzip" >> "$GITHUB_ENV"; echo "SLOTS=$D/slots" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = macOS ]; then make -C "$D/slots" desktop; sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; else lscpu | grep 'Model name'; free -m | sed -n 2p; fi
+      - if: runner.os == 'Linux'
+        run: bash bench-tmp/${{ matrix.part }}.sh
+      - if: matrix.part == 'slots' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq xvfb >/dev/null; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          u=https://github.com/brave/brave-browser/releases/download/v1.102.73/brave-browser-1.102.73-linux-amd64.zip
+          curl -fsSL -o brave.zip "$u"; echo "$(curl -fsSL "$u.sha256" | cut -c1-64)  brave.zip" | sha256sum -c; mkdir ../brave; unzip -q brave.zip -d ../brave; export CHROME=$PWD/../brave/brave
+          for i in 1 2 3; do NAME=before REPO=$BASE node bench-tmp/tabs.mjs; NAME=after REPO=$SLOTS node bench-tmp/tabs.mjs; done
+      - if: runner.os == 'macOS'
+        run: |
+          echo "text" > /tmp/a.txt; open -b com.apple.TextEdit /tmp/a.txt; sleep 8
+          for i in 1 2; do node bench-tmp/macmem.mjs "$SLOTS" com.apple.TextEdit; done
+  macos:
+    strategy: { matrix: { part: [slots] } }
+    name: macos
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps: *steps

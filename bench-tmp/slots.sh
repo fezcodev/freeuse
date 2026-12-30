@@ -1,0 +1,9 @@
+#!/bin/bash
+. "$(dirname "$0")/lib.sh"; serve 4811 $BASE; serve 4812 $SLOTS; serve 4814 $SLOTS ',"maxSessions":4'; sleep 3; tail -n1 $T/48*.log; nproc; uptime
+link delay 35ms rate 50mbit; s() { $NODE $B/slots.mjs 10.77.0.2 "$@"; }
+echo "== agents taking turns, 35 ms"; s turns 8 4811=before 4812=after
+echo "== 4 agents at work while others only connect"; s starters 10 4811=before 4812=after 4814="after, maxSessions 4"
+echo "== more agents than slots, all at once"; for i in 1 2 3; do s crowd 10 4811=before 4812=after 4814="after, maxSessions 4"; done
+nolink; sudo pkill -f freeuse.mjs
+echo "== memory and idle CPU, one server"; for i in 1 2 3; do $NODE $B/mem.mjs $SLOTS; done
+kill $(jobs -p); exit 0
