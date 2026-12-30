@@ -80,6 +80,8 @@ npm run test:smoke   # after build: MCP discovery, pause and mock native messagi
 npm pack             # rebuild a single development tarball for this OS and CPU
 ```
 
+On GitHub, `main` gets the full checks on Linux and macOS. A pull request always gets the Linux ones. Its Mac job is skipped only if all its files are documentation, the browser extension, or the Linux or Windows desktop engine. If the rest is only Go or Node code, the Mac job leaves out the Swift build and tests. The lists are in [`checks.yml`](.github/workflows/checks.yml); a file that is on neither gets the full run.
+
 The [distribution guide](distribution/README.md) covers offline staging of a portable npm CLI and platform-specific binaries, plus separate opt-in Developer ID signing and verification. Staging does not publish anything.
 
 [MIT](LICENSE) · [Upstream revisions and licenses](UPSTREAM.md) · [Bridge transport](packages/bridge/docs/routes.md)
