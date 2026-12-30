@@ -17,6 +17,15 @@ const AUTO_CURSOR_MOVE_THROTTLE_MS = 80;
 const AUTO_CURSOR_CLICK_THROTTLE_MS = 40;
 const AUTO_CURSOR_KEY_THROTTLE_MS = 250;
 const AUTO_CURSOR_EVAL_ENSURE_THROTTLE_MS = 1_000;
+const FRAME_HOLD_MS = 500;
+// On macOS background tabs keep drawing by themselves.
+const BACKGROUND_TABS_STALL = /Linux/.test(globalThis.navigator?.userAgent);
+const FRAME_BOUND_CDP_METHODS = new Set([
+  "Input.dispatchMouseEvent",
+  "Input.dispatchTouchEvent",
+  "Input.synthesizeScrollGesture",
+  "Page.captureScreenshot"
+]);
 const MAX_USER_TABS = 1000;
 const DEFAULT_SESSION_GROUP_TITLE = "Task - FreeUse";
 const DELIVERABLE_GROUP_TITLE = "✅ FreeUse";
@@ -324,6 +333,9 @@ class BrowserBackend {
     this.liveSessionIds = new Set();
     this.cursorByTabId = new Map();
     this.autoCursorTimestampsByTabId = new Map();
+    this.focusSetTabIds = new Set();
+    this.frameHoldsByTabId = new Map();
+    this.clientScreencastTabIds = new Set();
     this.downloadFilenamesById = new Map();
     this.downloadUrlsById = new Map();
     this.downloadsById = new Map();
@@ -336,6 +348,8 @@ class BrowserBackend {
     chrome.debugger.onDetach.addListener((source) => {
       if (typeof source.tabId === "number") {
         this.attachedTabs.delete(source.tabId);
+        this.focusSetTabIds.delete(source.tabId);
+        this.forgetFrames(source.tabId);
       }
     });
   }
@@ -655,17 +669,19 @@ class BrowserBackend {
     const session = await this.requireSession(params);
     const target = params.target && typeof params.target === "object" ? params.target : {};
     const tabId = target.tabId;
+    let tab;
     if (typeof tabId === "number") {
-      await this.requireSessionTab({ ...params, tabId }, "executeCdp");
+      tab = await this.requireSessionTab({ ...params, tabId }, "executeCdp");
       if (!this.attachedTabs.has(tabId)) {
         throw new Error("Debugger unattached");
       }
+      this.focusBeforeInput(tabId, params.method);
     }
     const timeoutMs =
       typeof params.timeoutMs === "number" && params.timeoutMs > 0
         ? Math.min(params.timeoutMs, MAX_CDP_TIMEOUT_MS)
         : DEFAULT_CDP_TIMEOUT_MS;
-    return await withTimeout(timeoutMs, async () => {
+    const run = () => withTimeout(timeoutMs, async () => {
       if (params.method === "Target.getTargets") {
         return { targetInfos: await chrome.debugger.getTargets() };
       }
@@ -691,6 +707,89 @@ class BrowserBackend {
       }
       return await chrome.debugger.sendCommand(target, params.method, commandParams);
     });
+    if (typeof tabId !== "number" || !BACKGROUND_TABS_STALL) {
+      return await run();
+    }
+    if (params.method === "Page.startScreencast") {
+      this.releaseFrames(tabId);
+      const result = await run();
+      this.clientScreencastTabIds.add(tabId);
+      return result;
+    }
+    if (params.method === "Page.stopScreencast") {
+      this.clientScreencastTabIds.delete(tabId);
+    }
+    if (!FRAME_BOUND_CDP_METHODS.has(params.method) || (await this.isInFront(tab))) {
+      return await run();
+    }
+    return await this.withFrames(tabId, run);
+  }
+
+  // Without focus a background tab answers a mouse command only after 5 seconds, and the wheel never.
+  // Not awaited: the debugger runs a tab's commands in order. The client's own choice stands.
+  focusBeforeInput(tabId, method) {
+    if (method === "Emulation.setFocusEmulationEnabled") {
+      this.focusSetTabIds.add(tabId);
+    } else if (method?.startsWith("Input.") && !this.focusSetTabIds.has(tabId)) {
+      this.focusSetTabIds.add(tabId);
+      chrome.debugger
+        .sendCommand({ tabId }, "Emulation.setFocusEmulationEnabled", { enabled: true })
+        .catch(() => {});
+    }
+  }
+
+  async isInFront(tab) {
+    return tab.active && (await chrome.windows.get(tab.windowId).catch(() => null))?.focused === true;
+  }
+
+  // Chromium gives a tab that is not on screen at most one frame a second, and these commands
+  // wait for frames. A one-pixel screencast keeps them coming without showing or focusing the tab.
+  async withFrames(tabId, run) {
+    if (this.clientScreencastTabIds.has(tabId)) {
+      return await run();
+    }
+    let hold = this.frameHoldsByTabId.get(tabId);
+    if (!hold) {
+      hold = { running: 0, timer: undefined };
+      this.frameHoldsByTabId.set(tabId, hold);
+      // Not awaited: the debugger runs a tab's commands in order.
+      chrome.debugger
+        .sendCommand({ tabId }, "Page.startScreencast", {
+          format: "jpeg",
+          quality: 1,
+          maxWidth: 1,
+          maxHeight: 1,
+          everyNthFrame: 1_000_000
+        })
+        .catch(() => {});
+    }
+    clearTimeout(hold.timer);
+    hold.running += 1;
+    try {
+      return await run();
+    } finally {
+      hold.running -= 1;
+      if (hold.running === 0 && this.frameHoldsByTabId.get(tabId) === hold) {
+        hold.timer = setTimeout(() => this.releaseFrames(tabId), FRAME_HOLD_MS);
+      }
+    }
+  }
+
+  releaseFrames(tabId) {
+    const hold = this.frameHoldsByTabId.get(tabId);
+    if (!hold) {
+      return;
+    }
+    clearTimeout(hold.timer);
+    this.frameHoldsByTabId.delete(tabId);
+    chrome.debugger.sendCommand({ tabId }, "Page.stopScreencast").catch(() => {});
+  }
+
+  // Detaching the debugger ends its screencast.
+  forgetFrames(tabId) {
+    clearTimeout(this.frameHoldsByTabId.get(tabId)?.timer);
+    this.frameHoldsByTabId.delete(tabId);
+    this.clientScreencastTabIds.delete(tabId);
   }
 
   hasVisibleCursorOverlay(tabId) {
@@ -1373,10 +1472,11 @@ class BrowserBackend {
   async requireSessionTab(params, command) {
     const session = await this.requireSession(params);
     const tabId = requireTabId(params, command);
-    const tabs = await this.getSessionTabs(session.sessionId);
-    if (!tabs.some((tab) => tab.id === tabId)) {
+    const tab = (await this.getSessionTabs(session.sessionId)).find(({ id }) => id === tabId);
+    if (!tab) {
       throw new Error(`Tab ${tabId} is not part of browser session ${session.sessionId}`);
     }
+    return tab;
   }
 
   async withLogicalActive(sessionId, tabs) {
@@ -1480,6 +1580,8 @@ class BrowserBackend {
       await chrome.debugger.detach({ tabId });
     } finally {
       this.attachedTabs.delete(tabId);
+      this.focusSetTabIds.delete(tabId);
+      this.forgetFrames(tabId);
       for (const [fileChooserId, chooser] of this.fileChoosersById) {
         if (chooser.tabId === tabId) {
           this.fileChoosersById.delete(fileChooserId);

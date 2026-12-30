@@ -61,7 +61,7 @@ For HTTP, `serve --config FILE` requires a separate trusted configuration contai
 
 FreeUse packages the [upstream engines](UPSTREAM.md) and passes their tools through the bridge. The browser extension, native host and socket directory have separate FreeUse identities so the package can coexist with Open Browser Use.
 
-- **Browser:** Start with `name_session` and `user_tabs`. Use `open_tab` or `claim_tab`, inspect the page with `page_info`, and use `cdp` or `run_action_plan` for interaction. Finish with `finalize_tabs`.
+- **Browser:** Start with `name_session` and `user_tabs`. Use `open_tab` or `claim_tab`, inspect the page with `page_info`, and use `cdp` or `run_action_plan` for interaction. Finish with `finalize_tabs`. The browser accepts at most 1 MiB per request, counted as JSON. A larger one fails with an error, so send the data in parts.
 - **Mac apps:** Build with `npm run build` (macOS 14+, Swift 6.2). For an app-only config use `node bin/freeuse.mjs setup --config ~/.config/freeuse/apps.json --desktop-only --allow com.apple.calculator`. For a combined config omit `--desktop-only` and repeat the same allowlist on both setup runs. Grant permissions manually to the intended host only. Upstream desktop actions can change focus or move the pointer. For a series of keys, pass `read_back: false` to `press_key`: each call then returns only `ok`, without tree or screenshot. Check the result with `get_app_state` after the last key.
 
 ## Trust boundaries
@@ -79,6 +79,8 @@ npm run test:native  # Go tests and Linux Python 3 tests
 npm run test:smoke   # after build: MCP discovery, pause and mock native messaging
 npm pack             # rebuild a single development tarball for this OS and CPU
 ```
+
+On GitHub, `main` gets the full checks on Linux and macOS. A pull request always gets the Linux ones. Its Mac job is skipped only if all its files are documentation, the browser extension, or the Linux or Windows desktop engine. If the rest is only Go or Node code, the Mac job leaves out the Swift build and tests. The lists are in [`checks.yml`](.github/workflows/checks.yml); a file that is on neither gets the full run.
 
 The [distribution guide](distribution/README.md) covers offline staging of a portable npm CLI and platform-specific binaries, plus separate opt-in Developer ID signing and verification. Staging does not publish anything.
 
