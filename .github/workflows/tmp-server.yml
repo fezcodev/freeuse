@@ -27,13 +27,3 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then make -C "$D/slots" desktop; sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; else lscpu | grep 'Model name'; free -m | sed -n 2p; fi
       - if: runner.os == 'Linux'
         run: bash bench-tmp/${{ matrix.part }}.sh
-      - if: matrix.part == 'slots' && runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq; sudo apt-get install -y -qq xvfb >/dev/null; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          u=https://github.com/brave/brave-browser/releases/download/v1.102.73/brave-browser-1.102.73-linux-amd64.zip
-          curl -fsSL -o brave.zip "$u"; echo "$(curl -fsSL "$u.sha256" | cut -c1-64)  brave.zip" | sha256sum -c; mkdir ../brave; unzip -q brave.zip -d ../brave; export CHROME=$PWD/../brave/brave
-          for i in 1 2 3; do NAME=before REPO=$BASE node bench-tmp/tabs.mjs; NAME=after REPO=$SLOTS node bench-tmp/tabs.mjs; done
-      - if: runner.os == 'macOS'
-        run: |
-          echo "text" > /tmp/a.txt; open -b com.apple.TextEdit /tmp/a.txt; sleep 8
-          for m in one two two-no-picture one-of-many many-no-picture two one; do echo "== $m"; perl -e "alarm 260; exec @ARGV" node bench-tmp/macprobe.mjs "$SLOTS" com.apple.TextEdit $m || true; pkill -f "[f]reeuse.mjs serve" || true; pkill -f "[o]pen-computer-use mcp" || true; sleep 2; done
