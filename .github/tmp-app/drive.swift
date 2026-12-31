@@ -25,7 +25,19 @@ func find(_ id: String, _ want: String) -> AXUIElement? {
     }
     return nil
 }
-func post(_ t: CGEventType, _ p: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap) }
+func post(_ t: CGEventType, _ p: CGPoint) {
+    guard let e = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left) else { return }
+    e.flags = []; if t != .mouseMoved { e.setIntegerValueField(.mouseEventClickState, value: 1) }; e.post(tap: .cghidEventTap)
+}
+final class Source: NSView, NSDraggingSource {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDragged(with event: NSEvent) {
+        let item = NSDraggingItem(pasteboardWriter: NSURL(fileURLWithPath: args[1])); item.setDraggingFrame(bounds, contents: NSWorkspace.shared.icon(forFile: args[1]))
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+    func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor c: NSDraggingContext) -> NSDragOperation { [.copy, .generic, .link] }
+    func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) { print("dropped, operation \(operation.rawValue)"); exit(0) }
+}
 func nap(_ s: Double) { Thread.sleep(forTimeInterval: s) }
 let n = args.dropFirst().compactMap { Double($0) }
 switch args[0] {
@@ -54,6 +66,13 @@ case "windows":
     }
 case "front": print(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")
 case "policy": print(app(args[1]).map { "\($0.activationPolicy.rawValue)" } ?? "not running")
+case "source":
+    // A window that offers a file, as the Finder does.
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let w = NSWindow(contentRect: NSRect(x: 60, y: 200, width: 64, height: 64), styleMask: .borderless, backing: .buffered, defer: false)
+    w.contentView = Source(); w.level = .floating; w.backgroundColor = .orange; w.orderFrontRegardless()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 20) { print("no drag"); exit(1) }
+    NSApp.run()
 case "layers":
     for i in CGWindowListCopyWindowInfo(.optionOnScreenOnly, 0) as? [[String: Any]] ?? [] where (i[kCGWindowLayer as String] as? Int ?? 0) > 0 {
         let b = CGRect(dictionaryRepresentation: i[kCGWindowBounds as String] as! NSDictionary)!

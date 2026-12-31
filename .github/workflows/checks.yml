@@ -88,6 +88,12 @@ jobs:
             --filter 'VirtualDisplayConfigTests|SelectiveObservationTests|WebAreaWaitTests|WindowCaptureGeometryTests' || tests=$?
           wait "$build"
           exit "${tests:-0}"
+      - name: The FreeUse app
+        if: needs.changes.outputs.swift != 'false'
+        run: |
+          swift test --package-path apps/mac --scratch-path "$RUNNER_TEMP/app-tests"
+          make app
+          codesign --verify --strict .build/app/FreeUse.app
       - name: Allow FreeUse to use apps and take screenshots
         if: needs.changes.outputs.swift != 'false'
         run: |

@@ -38,7 +38,7 @@ node .github/tmp-app/client.mjs "$CFG" x 60 > "$W/agent.txt" 2>&1 & AGENT=$!
 sleep 4; open /Applications/FreeUse.app; sleep 2
 echo "== guide"; D press $APP "Allow Control apps"; sleep 9; shot guide-1 0
 set -- $(tile); D drag $1 $2 900 560 "$OUT/guide-1-drag.png"; allow guide-1 kTCCServiceAccessibility; tcc; D windows $APP; D front
-echo "== second"; sleep 4; shot guide-2 0; set -- $(tile); D drag $1 $2 900 500 "$OUT/guide-2-drag.png"; allow guide-2 kTCCServiceScreenCapture; shot guide-2-after 2; tcc; D windows $APP; D front
+echo "== second"; sleep 4; shot guide-2 0; set -- $(tile); D drag $1 $2 900 275 "$OUT/guide-2-drag.png"; allow guide-2 kTCCServiceScreenCapture; shot guide-2-after 2; tcc; D windows $APP; D front
 .build/FreeUse.app/Contents/MacOS/open-computer-use doctor --json; sleep 4
 echo "== an agent's session through all of it"; kill $AGENT; cat "$W/agent.txt" | cut -c1-200
 D tree $APP | cut -c1-160
@@ -60,6 +60,7 @@ echo "== apps by keyboard"; D key 19 cmd; sleep 1; shot apps 0; D tree $APP | cu
 D press $APP "Add App"; sleep 3; shot picker 0; D type calc; sleep 1; shot picker-search 0; D tree $APP | cut -c1-150 | head -60; D press $APP "Allow Calculator"; sleep 2; paused; shot picker-allowed 0; D press $APP Done; sleep 1
 echo "== drop from the Finder"; open -R /System/Applications/Books.app; sleep 3; osascript -e 'tell app "Finder" to set bounds of front window to {20, 60, 400, 500}' 2>&1; sleep 2; F=$(D frame com.apple.finder Books); echo "Books at $F"; D click 250 75; sleep 0.5; shot finder 0
 set -- $F; D drag $(($1+$3/2)) $(($2+$4/2)) 800 450 "$OUT/drop.png"; sleep 3; paused; shot dropped 0
+for a in /System/Applications/Books.app /System/Applications/Utilities/Terminal.app; do D source $a & sleep 1.5; D drag 92 768 900 500 "$OUT/drop-$(basename $a .app).png"; sleep 2.5; paused; done; shot dropped-2 0
 echo "== settings"; open /Applications/FreeUse.app; sleep 1; D key 43 cmd; sleep 1; shot settings 0; D tree $APP | cut -c1-200; D press $APP "Show the agent’s cursor"; sleep 1; D press $APP "Agent Display"; sleep 2; paused
 echo "== menu"; D status $APP; D click 1352 15; sleep 1; D layers; shot menu 0; D menu $APP; D key 53; sleep 1; D status $APP press & sleep 2; shot menu-by-press 0; D layers; D choose $APP "For 15 Minutes"; sleep 1; paused; D click 1352 15; sleep 1; shot menu-paused 0; D choose $APP "Resume"; sleep 2; paused; D key 53; open -a TextEdit; sleep 2; D click 1352 15; sleep 1; shot menu-other-app 0; D menu $APP; D key 53; open /Applications/FreeUse.app; sleep 1
 echo "== dark"; osascript -e 'tell app "System Events" to tell appearance preferences to set dark mode to true'; sleep 1; D key 18 cmd; shot home-dark 2; D key 19 cmd; shot apps-dark 1; D click 1353 14; shot menu-dark 1.5; D key 53; osascript -e 'tell app "System Events" to tell appearance preferences to set dark mode to false'

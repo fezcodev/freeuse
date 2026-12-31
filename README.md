@@ -63,8 +63,26 @@ FreeUse packages the [upstream engines](UPSTREAM.md) and passes their tools thro
 
 - **Browser:** Start with `name_session` and `user_tabs`. Use `open_tab` or `claim_tab`, inspect the page with `page_info`, and use `cdp` or `run_action_plan` for interaction. Finish with `finalize_tabs`. The browser accepts at most 1 MiB per request, counted as JSON. A larger one fails with an error, so send the data in parts.
   - **Idle tabs:** FreeUse keeps a background tab visible to its page while an agent uses it: from the first mouse or key command on, or with `autoFocusEmulation: true` from `open_tab` and `claim_tab` on. After about 5 minutes without a call on that tab, also when the agent is gone, the page counts as hidden again. Its timers slow down, and animations and muted videos stop. Downloads, sound and form entries stay. The next call makes the page visible again first; some sites then load their data again. To keep a page working while no calls come, the agent sends `Emulation.setFocusEmulationEnabled` with `enabled: true` through `cdp` itself. That tab then stays awake until `close_tab` or `finalize_tabs`, even if the agent dies.
-- **Mac apps:** Build with `npm run build` (macOS 14+, Swift 6.2). The engine is `.build/FreeUse.app`; start it only from inside that folder, because macOS lets just one process of a bare executable take screenshots. It never hands calls to an installed Open Computer Use. For an app-only config use `node bin/freeuse.mjs setup --config ~/.config/freeuse/apps.json --desktop-only --allow com.apple.calculator`. For a combined config omit `--desktop-only` and repeat the same allowlist on both setup runs. Then allow **FreeUse** under Accessibility and Screen Recording: `open .build/FreeUse.app` helps with that. macOS asks for FreeUse itself, not for the terminal or the Node.js that starts it. With the default ad hoc signature, each new build of the engine loses both permissions. To keep them, build with `CODESIGN_IDENTITY="certificate name" npm run build`; a self-made code signing certificate is enough. FreeUse can't use apps while the Mac is locked, or while Locked Use of Open Computer Use is installed. Several agents can take screenshots at the same time, also of the same app. If macOS delivers no picture within 5 s, the result says so and still has the tree. Upstream desktop actions can change focus or move the pointer. For a series of keys, pass `read_back: false` to `press_key`: each call then returns only `ok`, without tree or screenshot. Check the result with `get_app_state` after the last key.
+- **Mac apps:** Build with `npm run build` (macOS 14+, Swift 6.2). The engine is `.build/FreeUse.app`; start it only from inside that folder, because macOS lets just one process of a bare executable take screenshots. It never hands calls to an installed Open Computer Use. For an app-only config use `node bin/freeuse.mjs setup --config ~/.config/freeuse/apps.json --desktop-only --allow com.apple.calculator`. For a combined config omit `--desktop-only` and repeat the same allowlist on both setup runs. Then install [the FreeUse app](#the-freeuse-app-for-macos), which leads through the two permissions that macOS asks for. FreeUse can't use apps while the Mac is locked, or while Locked Use of Open Computer Use is installed. Several agents can take screenshots at the same time, also of the same app. If macOS delivers no picture within 5 s, the result says so and still has the tree. Upstream desktop actions can change focus or move the pointer. For a series of keys, pass `read_back: false` to `press_key`: each call then returns only `ok`, without tree or screenshot. Check the result with `get_app_state` after the last key.
 - **Several tabs at once:** Calls to `navigate`, `wait_load`, `page_info` and `cdp` that name different tabs with `tab_id` run side by side, up to 6 per session. Navigations to one site are limited to 3 at once, and to one URL to 1. Calls on one tab keep their order. The timeouts of parallel `wait_load` calls run one after another, so a page that never loads can take about a minute to fail. Every other call runs alone, including `cdp` methods that reach beyond the tab, such as `Target.*` or cookies.
+
+## The FreeUse app for macOS
+
+One window and an icon in the menu bar: pause and resume agents, choose the apps they may use, turn the browser, Mac apps, the agent cursor and Agent Display on or off, and see permissions, server and log.
+
+```sh
+npm run build
+node bin/freeuse.mjs app --config ~/.config/freeuse/config.json
+```
+
+The second command puts `FreeUse.app` into `/Applications`, or into `~/Applications` if you can't write there, and links it to that configuration. Run it again after an update, or after moving the checkout. It replaces only FreeUse's own app, and brings a running one back in the menu bar.
+
+- **Permissions:** Press **Allow** in the app. It opens System Settings and shows what to do there. The permissions belong to the engine, `.build/FreeUse.app`, and not to the app, the terminal or Node.js. So a new version of the app or the server keeps them. With the default ad hoc signature, a new build of the engine loses both. `make` therefore builds it again only if its source has changed. To keep the permissions also then, build with `CODESIGN_IDENTITY="certificate name" npm run build`; a self-made code signing certificate is enough.
+- **Who can change access:** only somebody at the Mac. Whatever gives agents more needs Touch ID or the password: resuming, allowing an app, and turning on the browser, Mac apps or Agent Display. Pausing and taking away take effect at once. Agents can't use the FreeUse app, and no MCP or HTTP call changes these settings.
+- **Menu bar icon:** With it, the app opens at login. Turn it off in Settings, or drag it out of the menu bar with ⌘ held down. Open FreeUse again to get its window back.
+- **Quitting** the app does not stop agents. Pause does.
+
+The app changes the configuration file, and a running server follows it with the next call. It starts `bin/freeuse.mjs` for this, over a pipe that only the app has. If a LaunchAgent runs `serve` with the same configuration, the app also finds its log and can start it. FreeUse still installs no service itself.
 
 ## Trust boundaries
 
@@ -75,10 +93,11 @@ Every server requires an explicit config. Keep configs outside the repository. `
 ## Build, test and package
 
 ```sh
-npm run build        # local browser and desktop executables
+npm run build        # browser and desktop executables, on macOS also the app
 npm test             # CLI, packaging, bridge and extension tests
 npm run test:native  # Go tests and Linux Python 3 tests
 npm run test:smoke   # after build: MCP discovery, pause and mock native messaging
+swift test --package-path apps/mac   # the app, needs Xcode
 npm pack             # rebuild a single development tarball for this OS and CPU
 ```
 

@@ -16,6 +16,7 @@ enum GuideWay {
 
 /// Floats under System Settings. The whole tile can be dragged into the list there.
 struct GuidePanel: View {
+    let permission: Permission
     let step: Int, steps: Int
     let way: GuideWay
     let engine: URL
@@ -26,7 +27,8 @@ struct GuidePanel: View {
 
     private var title: String {
         switch way {
-        case .drag: "Drag FreeUse into the list, or turn it on there"
+        // Below the list for screenshots is a second one, only for sound.
+        case .drag: permission == .accessibility ? "Drag FreeUse into the list, or turn it on there" : "Drag FreeUse into the upper list"
         case .pick: "Add FreeUse to the list above"
         case .turnOn: "Turn on FreeUse in the list above"
         }
@@ -159,7 +161,7 @@ final class Guide {
         let steps = first ? max(1, model.missing.count) : max(step, 2)
         from = first ? frame : nil
         opened = .now
-        let view = NSHostingView(rootView: GuidePanel(step: step, steps: steps, way: .here, engine: URL(fileURLWithPath: engine)) { [weak self] in
+        let view = NSHostingView(rootView: GuidePanel(permission: permission, step: step, steps: steps, way: .here, engine: URL(fileURLWithPath: engine)) { [weak self] in
             self?.close()
             self?.showWindow()
         })
