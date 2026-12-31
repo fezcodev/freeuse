@@ -153,6 +153,21 @@ public enum PermissionSupport {
         _ = AXIsProcessTrustedWithOptions(options)
     }
 
+    /// macOS then names this app in System Settings. From 27.3 on it offers only apps that asked.
+    public static func request(_ permission: SystemPermissionKind) {
+        switch permission {
+        case .accessibility: requestAccessibilityPrompt()
+        case .screenRecording: _ = CGRequestScreenCaptureAccess()
+        }
+    }
+
+    /// The FreeUse app explains the permissions itself. Opens it, if this engine is FreeUse's and the app is installed.
+    @MainActor
+    public static func openFreeUseApp() -> Bool {
+        guard isFreeUse, let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.fezcodev.freeuse") else { return false }
+        return NSWorkspace.shared.open(app)
+    }
+
     private static func isDevelopmentBundleIdentifier(_ bundleIdentifier: String?) -> Bool {
         bundleIdentifier == developmentBundleIdentifier
     }

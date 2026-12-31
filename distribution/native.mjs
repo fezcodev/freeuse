@@ -1,7 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { closeSync, cpSync, lstatSync, mkdirSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
-import { artifact, engines, executable } from './engines.mjs';
+import { artifact, engines, executable, windowApp } from './engines.mjs';
+
+// What .build holds: path, its executable, and the identifier it is signed with.
+const id = 'com.fezcodev.freeuse';
+export const parts = [
+  ...engines.map(name => [artifact(name), executable(name), `${id}.${name}`]),
+  ...(process.platform === 'darwin' ? [[windowApp, join(windowApp, 'Contents/MacOS/FreeUse'), id]] : []),
+];
 
 // Only thin, little-endian 64-bit outputs from the native builds are supported.
 function checkBinary(path, os, arch) {
@@ -22,14 +29,13 @@ function checkBinary(path, os, arch) {
 }
 
 export function copyBuild(source, dest) {
-  for (const name of engines) checkBinary(join(source, executable(name)), process.platform, process.arch);
+  for (const [, executable] of parts) checkBinary(join(source, executable), process.platform, process.arch);
   mkdirSync(dest);
-  for (const name of engines) cpSync(join(source, artifact(name)), join(dest, artifact(name)), { recursive: true });
+  for (const [path] of parts) cpSync(join(source, path), join(dest, path), { recursive: true });
 }
 
-export function signingArgs(name, path, team, identity) {
+export function signingArgs(id, path, team, identity) {
   if (!/^[A-Z0-9]{10}$/.test(team)) throw new Error('Specify a ten-character Apple Team ID.');
-  const id = `com.fezcodev.freeuse.${name}`;
   const requirement = `identifier "${id}" and anchor apple generic and certificate leaf[subject.OU] = "${team}" ` +
     'and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists';
   const commands = [];
@@ -45,9 +51,9 @@ export function signingArgs(name, path, team, identity) {
 
 export function codesign(dir, team, identity) {
   if (process.platform !== 'darwin') throw new Error('Developer ID signing and verification require macOS.');
-  for (const name of engines) {
-    checkBinary(join(dir, executable(name)), 'darwin', process.arch);
-    for (const args of signingArgs(name, join(dir, artifact(name)), team, identity)) {
+  for (const [path, executable, id] of parts) {
+    checkBinary(join(dir, executable), 'darwin', process.arch);
+    for (const args of signingArgs(id, join(dir, path), team, identity)) {
       execFileSync('/usr/bin/codesign', args, { stdio: 'inherit' });
     }
   }

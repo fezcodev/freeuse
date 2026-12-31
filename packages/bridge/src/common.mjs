@@ -18,6 +18,8 @@ export const HARD_DENY = new Set([
   "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
   "com.github.wez.wezterm", "net.kovidgoyal.kitty", "org.alacritty",
   "dev.warp.Warp-Stable", "dev.warp.Warp", "co.zeit.hyper",
+  // FreeUse itself: its app changes what agents may do.
+  "com.fezcodev.freeuse", "com.fezcodev.freeuse.open-computer-use",
   "com.hank-warren.computer-use-bridge.menu",
   "com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.shortcuts",
   "com.apple.systempreferences", "com.apple.keychainaccess", "com.apple.Passwords",

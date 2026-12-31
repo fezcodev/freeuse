@@ -1,4 +1,4 @@
-name: tmp FreeUse app pictures
+name: tmp FreeUse app
 on:
   push:
     branches: [freeuse/a-polished-freeuse-app-for-the-mac]
@@ -8,19 +8,15 @@ concurrency:
   group: tmp-app
   cancel-in-progress: true
 jobs:
-  shots:
-    runs-on: xcode-27
-    timeout-minutes: 15
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
+        with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with: { node-version: 24, package-manager-cache: false }
-      - run: bash .github/tmp-app/shots.sh
+      - run: bash .github/tmp-app/test.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with:
-          name: shots
-          path: shots
-          retention-days: 3
+        with: { name: shots, path: shots, retention-days: 3 }

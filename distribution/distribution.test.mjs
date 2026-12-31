@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { binary, engines, executable } from './engines.mjs';
-import { copyBuild, signingArgs } from './native.mjs';
+import { copyBuild, parts, signingArgs } from './native.mjs';
 
 function scratch(t) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'freeuse staging ')));
@@ -23,8 +23,8 @@ function fakeBuild(dir) {
     header.write('7f454c460201', 'hex');
     header.writeUInt16LE(process.arch === 'x64' ? 62 : 183, 18);
   }
-  for (const name of engines) {
-    const path = join(dir, executable(name));
+  for (const [, executable] of parts) {
+    const path = join(dir, executable);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, header, { mode: 0o755 });
   }
@@ -58,25 +58,25 @@ test('rejects unknown engines, missing execute permission, and a mislabeled buil
   assert.equal(existsSync(dest), false);
   fakeBuild(dir);
   copyBuild(dir, dest);
-  for (const name of engines) accessSync(join(dest, executable(name)), constants.X_OK);
+  for (const [, executable] of parts) accessSync(join(dest, executable), constants.X_OK);
 });
 
-test('Developer ID plan binds the team and engine, and verify alone never signs', () => {
+test('Developer ID plan binds the team and program, and verify alone never signs', () => {
   const team = 'ABCDEFGHIJ';
   const identity = `Developer ID Application: Example (${team})`;
-  for (const name of engines) {
+  for (const [name, , id] of parts) {
     const path = `/build path/${name}`;
-    const [sign, verify] = signingArgs(name, path, team, identity);
-    assert.deepEqual(sign, ['--force', '--sign', identity, '--identifier', `com.fezcodev.freeuse.${name}`,
+    const [sign, verify] = signingArgs(id, path, team, identity);
+    assert.deepEqual(sign, ['--force', '--sign', identity, '--identifier', id,
       '--options', 'runtime', '--timestamp', path]);
-    assert.deepEqual(signingArgs(name, path, team), [verify]);
+    assert.deepEqual(signingArgs(id, path, team), [verify]);
     assert.deepEqual(verify.slice(0, 2), ['--verify', '--strict']);
-    assert.ok(verify[3].includes(`identifier "com.fezcodev.freeuse.${name}"`));
+    assert.ok(verify[3].includes(`identifier "${id}"`));
     assert.ok(verify[3].includes(`certificate leaf[subject.OU] = "${team}"`));
     assert.ok(verify[3].includes('1.2.840.113635.100.6.1.13'));
-    assert.throws(() => signingArgs(name, path, team, '-'), /Developer ID Application/);
-    assert.throws(() => signingArgs(name, path, '1234567890', identity), /matching/);
-    assert.throws(() => signingArgs(name, path, 'bad'), /Team ID/);
+    assert.throws(() => signingArgs(id, path, team, '-'), /Developer ID Application/);
+    assert.throws(() => signingArgs(id, path, '1234567890', identity), /matching/);
+    assert.throws(() => signingArgs(id, path, 'bad'), /Team ID/);
   }
 });
 

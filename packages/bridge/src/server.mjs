@@ -192,13 +192,13 @@ export function runHttp(cfg, serverInfo = bridgeInfo) {
       // Tunneled requests also look local. Never expose usage or tunnel details without the token.
       const info = { ok: true, version: serverInfo.version };
       if (authorized(req)) {
-        let calls = 0, recent = false;
+        let calls = 0, working = 0;
         const cutoff = Date.now() - 4000;
         for (const s of sessions.values()) {
           calls += s.busy;
-          if (s.lastToolAt >= cutoff) recent = true;
+          if (s.busy || s.lastToolAt >= cutoff) working++;
         }
-        info.activity = { sessions: sessions.size, calls, recent };
+        info.activity = { sessions: sessions.size, calls, working };
         info.livePolicy = typeof cfg.readPolicy === "function";
         if (tunnels.length) info.tunnels = tunnels.map((t) => t.state());
       }

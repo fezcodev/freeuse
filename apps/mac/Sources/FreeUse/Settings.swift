@@ -8,26 +8,27 @@ struct SettingsPage: View {
             VStack(alignment: .leading, spacing: 20) {
                 Group("While agents work") {
                     Row(symbol: "cursorarrow.motionlines", title: "Show the agent’s cursor", note: "Watch where an agent clicks in your apps.") {
-                        Toggle("Show the agent’s cursor", isOn: $model.cursor)
+                        Toggle("Show the agent’s cursor", isOn: Binding(get: { model.cursor }, set: { model.change(.cursor($0)) })).disabled(!model.hasMacApps)
                     }
                     Row(symbol: "display.2", title: "Agent Display", badge: "Experimental", note: "Agents can move windows to an extra screen that you don’t see.", last: true) {
-                        Toggle("Agent Display", isOn: $model.agentDisplay)
+                        Toggle("Agent Display", isOn: Binding(get: { model.agentDisplay }, set: { model.change(.agentDisplay($0)) })).disabled(!model.hasMacApps)
                     }
                 }
-                Group("Permissions from macOS") {
+                if model.hasMacApps { Group("Permissions from macOS") {
                     ForEach(Permission.allCases) { p in
                         Row(symbol: p.symbol, title: p.title, note: p.why, last: p == .screenshots) {
                             if model.granted.contains(p) { Chip(text: "Allowed", symbol: "checkmark") }
-                            else { Button("Allow") { model.allow(p, .zero) }.buttonStyle(PillStyle(width: 76, height: 30)) }
+                            else if model.missing.contains(p) { Button("Allow") { model.allow(p) }.buttonStyle(PillStyle(width: 76, height: 30)).accessibilityLabel("Allow \(p.title)") }
+                            else { Text("No answer yet").font(.system(size: 13)).foregroundStyle(.secondary) }
                         }
                     }
-                }
+                } }
                 Group("FreeUse") {
                     Row(symbol: "menubar.rectangle", title: "Show in the menu bar", note: "Also after a restart. Without it, open FreeUse again to get back here.") {
                         Toggle("Show in the menu bar", isOn: $model.menuBarIcon)
                     }
-                    Row(symbol: model.serverUp ? "bolt.horizontal.fill" : "bolt.horizontal", title: "Server", note: model.serverUp ? "Running, version 0.1.0. \(model.activity)." : "Stopped. Agents can’t connect.", last: true) {
-                        Button("Show Log") {}.controlSize(.large)
+                    Row(symbol: model.serverUp ? "bolt.horizontal.fill" : "bolt.horizontal", title: "Server", note: server, last: true) {
+                        if model.status?.log != nil { Button("Show Log") { model.showLog() }.controlSize(.large) }
                     }
                 }
             }
@@ -35,6 +36,15 @@ struct SettingsPage: View {
             .padding(.horizontal, 40).padding(.top, 14).padding(.bottom, 24)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private var server: String {
+        switch model.server?.state {
+        case .running: "Running" + (model.server?.version.map { ", version \($0)" } ?? "") + (model.server?.connected == nil ? "." : ". \(model.activity).")
+        case .local: "None. \(model.activity)."
+        case .noAddress: "Its network address isn’t there. Agents can’t connect."
+        default: "Stopped. Agents can’t connect."
+        }
     }
 
     struct Group<Content: View>: View {

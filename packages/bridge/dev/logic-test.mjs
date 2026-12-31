@@ -3,7 +3,6 @@
 // fake MCP server), config migration, CLI arguments, service files and permission parsing.
 import { execFileSync, spawn } from "node:child_process";
 import { request as httpRequest } from "node:http";
-import { once } from "node:events";
 import { createInterface as readLines } from "node:readline";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +14,7 @@ import { remoteCommand } from "../src/connect.mjs";
 import { extensionCheck, ocuLockedUse, ocuPermissions } from "../src/engines/install.mjs";
 import { McpChild } from "../src/engines/mcp-child.mjs";
 import { obuChild, ocuChild } from "../src/engines/native.mjs";
+import { applyPolicy, readPolicy } from "../src/live-policy.mjs";
 import { handle, oldestIdle, readBody, wantsGzip } from "../src/server.mjs";
 import { launchdReload, plist, stableNode, unit, versionedNode } from "../src/service.mjs";
 import { uninstall, uninstallFiles } from "../src/setup.mjs";
@@ -382,8 +382,6 @@ setInterval(() => {}, 1000);
 {
   const o = parseArgs(["setup", "--apps", "open-computer-use", "--allow=com.hnc.Discord", "--tabs", "chrome", "--yes", "--no-install"]);
   assert(o.apps === "open-computer-use" && o.allow === "com.hnc.Discord" && o.tabs === "chrome" && o.yes && o.install === false && o.service, "setup flags, with = or a separate value");
-  const menu = parseArgs(["menubar", "--config", "/tmp/custom config.json"]);
-  assert(menu.mode === "menubar" && menu.config === "/tmp/custom config.json", "menubar accepts a custom config");
   const c = parseArgs(["connect", "devbox", "--name", "mac", "--print"]);
   assert(c.host === "devbox" && c.name === "mac" && c.print, "connect takes a host and options");
   let threw = 0;
@@ -624,12 +622,12 @@ createInterface({ input: process.stdin }).on("line", (l) => {
       const res = await fetch(`http://127.0.0.1:${port}/healthz`, { headers: authorization ? { authorization } : {} });
       return res.json();
     };
-    assert(same((await health(bearer)).activity, { sessions: 0, calls: 0, recent: false }), "health probes do not create sessions");
+    assert(same((await health(bearer)).activity, { sessions: 0, calls: 0, working: 0 }), "health probes do not create sessions");
 
     // Mid-initialize session cannot be evicted; a concurrent initialize gets 503 with its request id.
     const init1 = rpc({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
     await waitFile(join(dir, "init-started"));
-    assert(same((await health(bearer)).activity, { sessions: 1, calls: 0, recent: false }), "initialization does not count as a tool call");
+    assert(same((await health(bearer)).activity, { sessions: 1, calls: 0, working: 0 }), "initialization does not count as a tool call");
     const busyInit = await rpc({ id: 2, method: "initialize", params: { protocolVersion: "2025-06-18" } });
     writeFileSync(join(dir, "init-go"), "1");
     const r1 = await init1;
@@ -643,7 +641,7 @@ createInterface({ input: process.stdin }).on("line", (l) => {
       const publicHealth = await health(auth);
       assert(same(Object.keys(publicHealth).sort(), ["ok", "version"]), "no activity details without a valid token");
     }
-    assert(same((await health(bearer)).activity, { sessions: 1, calls: 1, recent: false }), "authenticated health counts a blocked tool call");
+    assert(same((await health(bearer)).activity, { sessions: 1, calls: 1, working: 1 }), "authenticated health counts a blocked tool call");
     const busyCall = await rpc({ id: 4, method: "initialize", params: { protocolVersion: "2025-06-18" } });
     writeFileSync(join(dir, "call-go"), "1");
     const callRes = await slowCall;
@@ -659,55 +657,26 @@ createInterface({ input: process.stdin }).on("line", (l) => {
       q.end(bigCall);
     });
     assert((await rpc({ id: 8, method: "ping" }, sid1)).status === 200, "a client that hangs up during a compressed result does not stop the server");
-    assert(same((await health(bearer)).activity, { sessions: 1, calls: 0, recent: true }), "short calls stay visible without counting as in flight");
+    assert(same((await health(bearer)).activity, { sessions: 1, calls: 0, working: 1 }), "short calls stay visible without counting as in flight");
     const r2 = await rpc({ id: 5, method: "initialize", params: { protocolVersion: "2025-06-18" } });
     const oldPing = await rpc({ id: 6, method: "ping" }, sid1);
-    const monitor = spawn(process.execPath, [new URL("../src/menubar/monitor.mjs", import.meta.url).pathname, join(dir, "config.json")]);
-    const stream = (proc) => {
-      const lines = readLines({ input: proc.stdout, signal: AbortSignal.timeout(15000) })[Symbol.asyncIterator]();
-      return async () => JSON.parse((await lines.next()).value);
-    };
-    const next = stream(monitor);
-    const stdio = spawn(process.execPath, [new URL("../bin/computer-use-bridge.mjs", import.meta.url).pathname, "stdio", "--config", join(dir, "config.json")]);
-    const receive = stream(stdio);
+    const file = join(dir, "config.json");
+    const stdio = spawn(process.execPath, [new URL("../bin/computer-use-bridge.mjs", import.meta.url).pathname, "stdio", "--config", file]);
+    const lines = readLines({ input: stdio.stdout, signal: AbortSignal.timeout(15000) })[Symbol.asyncIterator]();
     const stdioRpc = async (msg) => {
       stdio.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
-      return (await receive()).result;
+      return JSON.parse((await lines.next()).value).result;
     };
     try {
-      const event = await next();
-      assert(event.state === "Running" && event.sessions === 1 && event.calls === 0 && event.recent === false, "menu observes the new idle session, not evicted activity");
-      const { policy, blockedApps } = await next();
-      assert(blockedApps.includes("com.apple.terminal") && blockedApps.includes("com.hank-warren.computer-use-bridge.menu"), "menu preflights the bridge hard-deny list before prompting");
-      const change = async (revision, patch) => {
-        monitor.stdin.write(JSON.stringify({ revision, patch }) + "\n");
-        let event;
-        do { event = await next(); } while (event.state);
-        return event;
-      };
       const sid = r2.headers["mcp-session-id"];
       const tool = { id: 11, method: "tools/call", params: { name: "slow", arguments: {} } };
       await stdioRpc({ id: 10, method: "initialize", params: {} });
       assert(text(await stdioRpc(tool)) === "done", "an independent SSH stdio process starts with the same config");
-      const paused = await change(policy.revision, { pausedUntil: -1 });
-      assert(paused.saved && paused.policy.pausedUntil === -1, "menu persists an indefinite pause");
+      const paused = applyPolicy(file, readPolicy(file).revision, { pausedUntil: -1 });
       assert(/paused/.test(text((await rpc(tool, sid)).json.result)) && /paused/.test(text(await stdioRpc(tool))), "live pause gates already-connected HTTP and SSH stdio clients");
-      const resumed = await change(paused.policy.revision, { pausedUntil: 0 });
-      assert(resumed.saved && text((await rpc(tool, sid)).json.result) === "done" && text(await stdioRpc(tool)) === "done", "resume preserves both sessions");
-      const stale = await change(paused.policy.revision, { pausedUntil: -1 });
-      assert(/changed elsewhere/.test(stale.policyError), "stale edits explain why a retry is needed");
-      const refreshed = await next();
-      const bad = await change(refreshed.policy.revision, { tokenFile: "unused" });
-      assert(bad.policyError && (await health(bearer)).activity.sessions === 1, "a non-policy key cannot be written through the menu");
-      await next(); // A rejected write refreshes the snapshot.
-      monitor.stdin.write("check\n");
-      let result = await next();
-      while (result.state) result = await next();
-      assert(result.checks.some((c) => c.label === "Brave extension connected" && c.ok), "menu runs browser diagnostics on request");
-      const done = once(monitor, "exit", { signal: AbortSignal.timeout(5000) });
-      monitor.stdin.end();
-      assert((await done)[0] === 0 && (await health(bearer)).activity.sessions === 1, "closing the menu stops only the monitor");
-    } finally { monitor.kill(); stdio.stdin.end(); }
+      applyPolicy(file, paused.revision, { pausedUntil: 0 });
+      assert(text((await rpc(tool, sid)).json.result) === "done" && text(await stdioRpc(tool)) === "done", "resume preserves both sessions");
+    } finally { stdio.stdin.end(); }
     assert(r2.status === 200 && r2.headers["mcp-session-id"] && r2.headers["mcp-session-id"] !== sid1 && oldPing.status === 404, "once the call finishes, a new initialize evicts the idle session");
   } finally {
     srv.kill();

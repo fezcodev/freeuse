@@ -20,9 +20,18 @@ function nativeRoot() {
   throw new Error(`Missing or mismatched ${name}@${pkg.version}. Reinstall freeuse with optional dependencies enabled.`);
 }
 
+// The window and menu bar app. The engine can't sit inside it: macOS would then count screenshots as this app's.
+export const windowApp = 'app/FreeUse.app';
+
 export function binary(name) {
   if (!engines.includes(name)) throw new Error(`Unknown FreeUse engine: ${name}`);
-  const path = join(pkg.freeuseNative ? nativeRoot() : root, '.build', executable(name));
+  return built(executable(name));
+}
+
+export const macApp = () => dirname(dirname(dirname(built(join(windowApp, 'Contents/MacOS/FreeUse')))));
+
+function built(file) {
+  const path = join(pkg.freeuseNative ? nativeRoot() : root, '.build', file);
   try {
     accessSync(path, constants.X_OK);
     if (statSync(path).isFile()) return path;

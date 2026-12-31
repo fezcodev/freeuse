@@ -8,6 +8,8 @@
 	<string>FreeUse</string>
 	<key>CFBundleExecutable</key>
 	<string>open-computer-use</string>
+	<key>CFBundleIconFile</key>
+	<string>FreeUse</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>LSMinimumSystemVersion</key>

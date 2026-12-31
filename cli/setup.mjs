@@ -9,9 +9,9 @@ import { nativeMessagingDir } from '../packages/bridge/src/engines/install.mjs';
 import { readPolicyFromConfig } from '../packages/bridge/src/live-policy.mjs';
 
 export const extension = fileURLToPath(new URL('../engines/browser/apps/chrome-extension/', import.meta.url));
-const host = 'dev.fezco.freeuse';
-// macOS gives the permissions to FreeUse.app, not to node or the terminal that starts it.
-const permissionsHelp = command => `Allow FreeUse under Accessibility and Screen Recording. This opens a window that helps:\nopen "${dirname(dirname(dirname(command)))}"`;
+export const host = 'dev.fezco.freeuse';
+// macOS gives the permissions to FreeUse, not to node or the terminal that starts it.
+const permissionsHelp = file => `Mac apps need your permission. Install the FreeUse app, then open it from Applications and follow it:\nnode "${fileURLToPath(new URL('../bin/freeuse.mjs', import.meta.url))}" app --config "${file}"`;
 
 export function hostPath(platform = process.platform, home) {
   if (!['linux', 'darwin'].includes(platform)) throw new Error('Brave setup requires Linux or macOS.');
@@ -65,11 +65,11 @@ export function setup(file, options, binary) {
   } else if (browser) {
     console.log(`In a dedicated Brave profile, open brave://extensions, enable Developer mode and Load unpacked:\n${extension}\nRepeat this setup command with --extension-id ID from the FreeUse card to register the native host.`);
   }
-  if (desktop) console.log(permissionsHelp(desktop));
+  if (desktop) console.log(permissionsHelp(file));
   console.log('Check readiness with freeuse doctor --config FILE --live.');
 }
 
-export function checkLive(cfg) {
+export function checkLive(cfg, file) {
   let ready = true;
   function probe(command, args) {
     try {
@@ -99,7 +99,7 @@ export function checkLive(cfg) {
       console.log(`${label}: ${granted ? 'granted' : info ? 'missing' : 'unknown'}`);
       ready &&= granted;
     }
-    if (info && !info.allGranted) console.log(permissionsHelp(cfg.ocuCommand));
+    if (info && !info.allGranted) console.log(permissionsHelp(file));
   }
   return ready;
 }

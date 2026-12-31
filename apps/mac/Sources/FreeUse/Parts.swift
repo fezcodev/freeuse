@@ -126,8 +126,6 @@ struct Emblem: View {
     let model: Model
     var size: CGFloat = 92
     @Environment(\.accessibilityReduceMotion) private var lessMotion
-    private var still: Bool { lessMotion && !model.alwaysMove }
-
     var body: some View {
         ZStack {
             Image(nsImage: Brand.icon(size)).resizable().frame(width: size, height: size)
@@ -142,8 +140,8 @@ struct Emblem: View {
             case .off:
                 if model.working > 0 && model.serverUp && !model.needsPermission {
                     Circle().stroke(Color.primary.opacity(0.08), lineWidth: 3.5)
-                    TimelineView(.animation(minimumInterval: 1 / 60, paused: still)) { context in
-                        let turn = still ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6 * 360
+                    TimelineView(.animation(minimumInterval: 1 / 60, paused: lessMotion)) { context in
+                        let turn = lessMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6 * 360
                         Circle().trim(from: 0, to: 0.42)
                         .stroke(AngularGradient(colors: [Brand.sky.opacity(0), Brand.sky, Brand.pink], center: .center, startAngle: .zero, endAngle: .degrees(152)), style: .init(lineWidth: 3.5, lineCap: .round))
                         .rotationEffect(.degrees(turn - 60))

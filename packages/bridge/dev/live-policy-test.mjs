@@ -36,7 +36,7 @@ test("projection excludes config, filters hard deny, and distinguishes missing o
   assert.deepEqual(readPolicyFromConfig(cfg).allow, policy.allow);
 });
 
-test("legacy literal IDs can be kept or revoked, but never added back through the menu", (t) => {
+test("legacy literal IDs can be kept or revoked, but never added back", (t) => {
   const legacy = ["SingleSegment", "com.example.old_app"];
   const file = fixture(t, { apps: { ...both.apps, allow: [...legacy, "COM.APPLE.TERMINAL"] } });
   const start = readPolicy(file, mac);
@@ -88,7 +88,7 @@ test("rejects malformed patches, unknown keys and hard deny without partial chan
     null, [], {}, { pausedUntil: -2 }, { pausedUntil: 1.5 }, { pausedUntil: Infinity }, { pausedUntil: "0" },
     { tabsPaused: 1 }, { appsPaused: null }, { cursor: "yes" }, { agentDisplay: undefined }, { allow: "com.foo" },
     { pausedUntil: -1, appsOn: true }, { approve: "all" }, { tokenFile: "fixture" }, JSON.parse('{"__proto__":{}}'),
-    ...["", "Slack", "com.*", "com..foo", "com.foo ", "com.foo\n", "/private/fixture", "COM.APPLE.TERMINAL", 3].map((id) => ({ allow: ["com.example.New", id] })),
+    ...["", "Slack", "com.*", "com..foo", "com.foo ", "com.foo\n", "/private/fixture", "COM.APPLE.TERMINAL", "com.fezcodev.freeuse", 3].map((id) => ({ allow: ["com.example.New", id] })),
   ]) assert.throws(() => applyPolicy(file, revision, patch, mac));
   assert.equal(contents(file), before);
   assert.deepEqual(readdirSync(dirname(file)), ["config.json"]);
