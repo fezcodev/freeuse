@@ -29,28 +29,28 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.fezco.freeuse.test.p
 echo "== before it is set up"; ditto .build/app/FreeUse.app "$W/FreeUse.app"; open "$W/FreeUse.app"; shot not-set-up 4; D press $APP "Copy"; pbpaste; echo; pkill -f "$W/FreeUse.app"; sleep 1; defaults delete $APP 2>/dev/null
 echo "== install"; node bin/freeuse.mjs app --config "$CFG"; ls -la /Applications/FreeUse.app/Contents ~/Library/Application\ Support/FreeUse
 open /Applications/FreeUse.app; shot welcome 5; D front; D tree $APP | cut -c1-200
-PW=Test1234; sudo sysadminctl -addUser tester -password $PW -admin 2>&1 | tail -1
 tcc() { sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access where client like '%freeuse%'"; }
-sign_in() { sleep 2; shot "$1-password" 0; for i in 1 2 3; do D click 800 442; sleep 0.05; done; D key 0 cmd; D type tester; sleep 0.3; D click 800 478; D type "$PW"; sleep 0.5; shot "$1-typed" 0; D key 36; sleep 3; shot "$1-signed" 0
-  tcc | grep -q "$2|.*|2" || { echo "$1: not by password, so written by hand"; D key 53; sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, flags) values ('$2', 'com.fezcodev.freeuse.open-computer-use', 0, 2, 4, 1, 0)"; }; }
+allow() { sleep 2; shot "$1-password" 0; D click 800 558; sleep 1; sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, flags) values ('$2', 'com.fezcodev.freeuse.open-computer-use', 0, 2, 4, 1, 0)"; }
 tile() { D windows $APP | awk '/layer 3/{print $3+260, $4+68; exit}'; }
 paused() { python3 -c "import json;c=json.load(open('$CFG'));print({k:c.get(k) for k in ('pausedUntil','appsPaused','tabsPaused','ocuVisualCursor','ocuVirtualDisplay')},c['apps']['allow'])"; }
 open -a TextEdit "$PWD/README.md"; sleep 3
 node .github/tmp-app/client.mjs "$CFG" x 60 > "$W/agent.txt" 2>&1 & AGENT=$!
 sleep 4; open /Applications/FreeUse.app; sleep 2
 echo "== guide"; D press $APP "Allow Control apps"; sleep 9; shot guide-1 0
-set -- $(tile); D drag $1 $2 900 560 "$OUT/guide-1-drag.png"; sign_in guide-1 kTCCServiceAccessibility; tcc; D windows $APP; D front
-echo "== second"; sleep 4; shot guide-2 0; set -- $(tile); D drag $1 $2 900 500 "$OUT/guide-2-drag.png"; sign_in guide-2 kTCCServiceScreenCapture; shot guide-2-after 2; tcc; D windows $APP; D front
+set -- $(tile); D drag $1 $2 900 560 "$OUT/guide-1-drag.png"; allow guide-1 kTCCServiceAccessibility; tcc; D windows $APP; D front
+echo "== second"; sleep 4; shot guide-2 0; set -- $(tile); D drag $1 $2 900 500 "$OUT/guide-2-drag.png"; allow guide-2 kTCCServiceScreenCapture; shot guide-2-after 2; tcc; D windows $APP; D front
 .build/FreeUse.app/Contents/MacOS/open-computer-use doctor --json; sleep 4
 echo "== an agent's session through all of it"; kill $AGENT; cat "$W/agent.txt" | cut -c1-200
 D tree $APP | cut -c1-160
+plutil -p ~/Library/Group\ Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist | grep -E "=> \{"; ps -axo pid,ppid,command | grep -E "open-computer-use|freeuse.mjs" | grep -v grep | cut -c1-200
+shot system-asks 0; D press com.apple.UserNotificationCenter Allow; sleep 1
 D press $APP Done; sleep 1; shot home 1; D tree $APP | cut -c1-160
 echo "== pause"; D press $APP "Pause for 15 minutes"; sleep 1.5; paused; shot paused 0; node .github/tmp-app/client.mjs "$CFG"
 D press $APP Resume; sleep 2; shot resume-asks 0; D key 53; sleep 1; paused; D tree $APP | cut -c1-160 | head -12
 echo "== update while it runs, with a build that approves by itself"
 rm -rf "$W/src"; cp -R . "$W/src"; sed -i '' 's/approver: OwnerApproval()/approver: TestApproval()/' "$W/src/apps/mac/Sources/FreeUse/App.swift"; echo 'final class TestApproval: Approving { func approve(_ r: String) async throws { NSLog("APPROVE \(r)"); try await Task.sleep(for: .seconds(1)) }; func cancel() {} }' >> "$W/src/apps/mac/Sources/FreeUse/App.swift"
 make -C "$W/src" app 2>&1 | grep error; rm -rf .build/app; cp -R "$W/src/.build/app" .build/app
-D key 13 cmd; sleep 1; echo "policy after closing (1 is accessory): $(D policy $APP)"
+open /Applications/FreeUse.app; sleep 1; D key 13 cmd; sleep 1; D front; echo "policy after closing (1 is accessory): $(D policy $APP)"
 node bin/freeuse.mjs app --config "$CFG"; sleep 4; echo "back in the menu bar: policy $(D policy $APP), front $(D front)"; D windows $APP
 .build/FreeUse.app/Contents/MacOS/open-computer-use doctor --json
 open /Applications/FreeUse.app; sleep 2; open /Applications/FreeUse.app; sleep 1; echo "processes: $(pgrep -f /Applications/FreeUse.app | wc -l), engines: $(pgrep -f 'open-computer-use mcp' | wc -l)"; D windows $APP; D front
@@ -58,7 +58,7 @@ D press $APP Resume; sleep 0.5; shot resuming 0; sleep 2; paused
 echo "== switches"; D press $APP Browser; sleep 1; paused; D press $APP Browser; sleep 0.4; shot browser-waits 0; sleep 2; paused
 echo "== apps by keyboard"; D key 19 cmd; sleep 1; shot apps 0; D tree $APP | cut -c1-200; D press $APP Notes Remove; sleep 1; paused
 D press $APP "Add App"; sleep 3; shot picker 0; D type calc; sleep 1; shot picker-search 0; D tree $APP | cut -c1-150 | head -60; D press $APP "Allow Calculator"; sleep 2; paused; shot picker-allowed 0; D press $APP Done; sleep 1
-echo "== drop from the Finder"; open -R /System/Applications/Books.app; sleep 3; osascript -e 'tell app "Finder" to set bounds of front window to {20, 60, 400, 500}' 2>&1; sleep 2; F=$(D frame com.apple.finder Books); echo "Books at $F"; shot finder 0
+echo "== drop from the Finder"; open -R /System/Applications/Books.app; sleep 3; osascript -e 'tell app "Finder" to set bounds of front window to {20, 60, 400, 500}' 2>&1; sleep 2; F=$(D frame com.apple.finder Books); echo "Books at $F"; D click 250 75; sleep 0.5; shot finder 0
 set -- $F; D drag $(($1+$3/2)) $(($2+$4/2)) 800 450 "$OUT/drop.png"; sleep 3; paused; shot dropped 0
 echo "== settings"; open /Applications/FreeUse.app; sleep 1; D key 43 cmd; sleep 1; shot settings 0; D tree $APP | cut -c1-200; D press $APP "Show the agent’s cursor"; sleep 1; D press $APP "Agent Display"; sleep 2; paused
 echo "== menu"; D status $APP; D click 1352 15; sleep 1; D layers; shot menu 0; D menu $APP; D key 53; sleep 1; D status $APP press & sleep 2; shot menu-by-press 0; D layers; D choose $APP "For 15 Minutes"; sleep 1; paused; D click 1352 15; sleep 1; shot menu-paused 0; D choose $APP "Resume"; sleep 2; paused; D key 53; open -a TextEdit; sleep 2; D click 1352 15; sleep 1; shot menu-other-app 0; D menu $APP; D key 53; open /Applications/FreeUse.app; sleep 1
