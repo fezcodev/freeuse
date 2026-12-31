@@ -45,6 +45,8 @@ extension Helping {
     func ask<T: Decodable>(_ name: String) async throws -> T { try await ask(name, [:]) }
 }
 
+private struct Reply<T: Decodable>: Decodable { let ok: T?; let error: String? }
+
 /// FreeUse's own Node program next to the server. It reads and writes the settings that the server follows.
 final class Helper: Helping {
     struct Link: Decodable { let node, cli, config: String }
@@ -60,7 +62,6 @@ final class Helper: Helping {
     private var last = 0
 
     func ask<T: Decodable>(_ name: String, _ details: [String: Any]) async throws -> T {
-        struct Reply: Decodable { let ok: T?; let error: String? }
         if process?.isRunning != true { try start() }
         last += 1
         let id = last
@@ -70,7 +71,7 @@ final class Helper: Helping {
             waiting[id] = continuation
             do { try input?.write(contentsOf: line) } catch { waiting.removeValue(forKey: id)?.resume(throwing: HelperError.gone) }
         }
-        let reply = try JSONDecoder().decode(Reply.self, from: answer)
+        let reply = try JSONDecoder().decode(Reply<T>.self, from: answer)
         guard let ok = reply.ok else { throw HelperError.refused(reply.error ?? "FreeUse could not do that.") }
         return ok
     }

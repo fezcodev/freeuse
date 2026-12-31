@@ -20,19 +20,17 @@ struct AppItem: Identifiable, Equatable {
     /// An app that is not installed keeps its place in the list, so that it can be removed.
     init(id: String) {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
-            self.id = id
-            name = id
-            icon = NSWorkspace.shared.icon(for: .applicationBundle)
+            self.init(id: id, name: id, icon: NSWorkspace.shared.icon(for: .applicationBundle))
             return
         }
         self.init(id: id, url: url)
     }
 
     init(id: String, url: URL) {
-        self.id = id
-        name = Self.name(url)
-        icon = NSWorkspace.shared.icon(forFile: url.path)
+        self.init(id: id, name: Self.name(url), icon: NSWorkspace.shared.icon(forFile: url.path))
     }
+
+    private init(id: String, name: String, icon: NSImage) { (self.id, self.name, self.icon) = (id, name, icon) }
 
     init?(url: URL) {
         guard url.pathExtension == "app", let id = Bundle(url: url)?.bundleIdentifier else { return nil }
