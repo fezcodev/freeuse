@@ -7,6 +7,7 @@ import OpenComputerUseKit
 enum OpenComputerUseMain {
     @MainActor
     static func main() {
+        OwnPermissions.claim()
         do {
             try run()
         } catch let error as OpenComputerUseCLIError {

@@ -36,8 +36,11 @@ public enum LockedUseActionScope {
         else if FileManager.default.fileExists(atPath: LockedUseIPCEndpoint.observer.path) {
             // An unscoped caller must not use a desktop temporarily unlocked
             // for another client. Refuse on unavailable or untrusted Broker.
-            let observer = try LockedUseIPCClient(endpoint: .observer,
-                brokerRequirement: LockedUseSigningIdentity.brokerRequirement())
+            // It answers only programs signed by its own maker.
+            guard let requirement = try? LockedUseSigningIdentity.brokerRequirement() else {
+                throw ComputerUseError.stateUnavailable("FreeUse cannot use apps while Locked Use of Open Computer Use is installed on this Mac. Remove it first: `open-computer-use locked-use disable` in Terminal, with the Mac unlocked.")
+            }
+            let observer = try LockedUseIPCClient(endpoint: .observer, brokerRequirement: requirement)
             defer { observer.close() }
             let status = try observer.request(.init(operation: .status))
             guard status.phase == .idle || status.phase == .awaitingManualUnlock else {

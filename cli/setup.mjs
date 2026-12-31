@@ -10,6 +10,8 @@ import { readPolicyFromConfig } from '../packages/bridge/src/live-policy.mjs';
 
 export const extension = fileURLToPath(new URL('../engines/browser/apps/chrome-extension/', import.meta.url));
 const host = 'dev.fezco.freeuse';
+// macOS gives the permissions to FreeUse.app, not to node or the terminal that starts it.
+const permissionsHelp = command => `Allow FreeUse under Accessibility and Screen Recording. This opens a window that helps:\nopen "${dirname(dirname(dirname(command)))}"`;
 
 export function hostPath(platform = process.platform, home) {
   if (!['linux', 'darwin'].includes(platform)) throw new Error('Brave setup requires Linux or macOS.');
@@ -49,7 +51,7 @@ function ensureJSON(path, expected) {
 
 export function setup(file, options, binary) {
   const config = settings(options);
-  if (config.apps.engine !== 'off') binary('open-computer-use');
+  const desktop = config.apps.engine === 'off' ? null : binary('open-computer-use');
   const browser = options.desktopOnly ? null : binary('open-browser-use');
   ensureJSON(file, config);
   console.log(`Configuration: ${file}`);
@@ -63,7 +65,7 @@ export function setup(file, options, binary) {
   } else if (browser) {
     console.log(`In a dedicated Brave profile, open brave://extensions, enable Developer mode and Load unpacked:\n${extension}\nRepeat this setup command with --extension-id ID from the FreeUse card to register the native host.`);
   }
-  if (config.apps.engine !== 'off') console.log('Check Accessibility and Screen Recording in System Settings > Privacy & Security.');
+  if (desktop) console.log(permissionsHelp(desktop));
   console.log('Check readiness with freeuse doctor --config FILE --live.');
 }
 
@@ -97,6 +99,7 @@ export function checkLive(cfg) {
       console.log(`${label}: ${granted ? 'granted' : info ? 'missing' : 'unknown'}`);
       ready &&= granted;
     }
+    if (info && !info.allGranted) console.log(permissionsHelp(cfg.ocuCommand));
   }
   return ready;
 }

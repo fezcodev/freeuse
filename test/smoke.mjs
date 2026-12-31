@@ -86,7 +86,7 @@ test('Linux desktop binary speaks MCP without GUI access', { skip: process.platf
   assert.ok(desktop.tools.some(tool => tool.name === 'get_app_state'));
 });
 
-// Opens a TextEdit window and needs the Accessibility and Screen Recording permissions, which GitHub's runners have.
+// Opens a TextEdit window and needs the Accessibility and Screen Recording permissions, which the workflow gives to FreeUse.
 test('several macOS sessions can take screenshots', {
   timeout: 60000, skip: process.platform !== 'darwin' || !process.env.CI || !existsSync(join(root, '.build', artifact('open-computer-use'))),
 }, async t => {
