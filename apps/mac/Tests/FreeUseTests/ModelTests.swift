@@ -208,7 +208,7 @@ final class ModelTests: XCTestCase {
     func testTheMenuOffersOnlyWhatFits() async {
         let (model, helper, _) = await make { $0.allow = [] }
         let status = StatusMenu(model: model) { _ in }
-        func titles() -> [String] { let menu = NSMenu(); status.fill(menu, front: nil); return menu.items.map(\.title).filter { !$0.isEmpty } }
+        func titles() -> [String] { let menu = NSMenu(); status.fill(menu, front: nil); return menu.items.dropFirst().map(\.title).filter { !$0.isEmpty } }
         XCTAssertEqual(titles(), ["Pause Agents", "For 15 Minutes", "For 1 Hour", "Until I Resume", "Agents Can Use", "Browser", "Mac Apps", "Open FreeUse", "Quit FreeUse"])
         helper.edit { $0.pausedUntil = -1 }
         await model.refresh()

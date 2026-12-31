@@ -66,7 +66,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     func fill(_ menu: NSMenu, front: NSRunningApplication?) {
         menu.removeAllItems()
-        let header = NSMenuItem()
+        let header = NSMenuItem(title: model.headline, action: nil, keyEquivalent: "")
         let view = NSHostingView(rootView: MenuHeader(model: model))
         view.frame.size = view.fittingSize
         header.view = view
