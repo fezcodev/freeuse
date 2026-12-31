@@ -35,19 +35,25 @@ enum Place: String, CaseIterable { case home = "Home", apps = "Apps", settings =
 final class Model {
     var place = Place.home
     var pause = Pause.off
-    var browserOn = true, appsOn = true
+    var browserOn = true
+    var appsOn = true
     var apps: [AppItem] = []
     var granted = Set(Permission.allCases)
     var guiding: Permission?
     var firstStart = false
     var serverUp = true
-    var connected = 2, working = 1
-    var cursor = true, agentDisplay = false, menuBarIcon = true
+    var connected = 2
+    var working = 1
+    var cursor = true
+    var agentDisplay = false
+    var menuBarIcon = true
     var picking = false
     var search = ""
     var dropping: AppItem?
     var hovered: String?
-    var openApps: [AppItem] = [], otherApps: [AppItem] = [], blockedApps: [AppItem] = []
+    var openApps: [AppItem] = []
+    var otherApps: [AppItem] = []
+    var blockedApps: [AppItem] = []
     var allow: (Permission, CGRect) -> Void = { _, _ in }
 
     var paused: Bool { pause != .off }
