@@ -30,7 +30,8 @@ enum MacOSAppAgentProxy {
         shouldUseMacOSAppAgentProxy(
             command: command,
             proxyDisabled: proxyDisabled,
-            appBundleAvailable: PermissionSupport.currentAppBundleURL() != nil,
+            // FreeUse runs one engine per session under its own permissions, also beside an installed Open Computer Use.
+            appBundleAvailable: isRunningFromOpenComputerUseAppBundle,
             runningFromLaunchServicesAppInstance: isRunningFromLaunchServicesAppInstance
         )
     }
