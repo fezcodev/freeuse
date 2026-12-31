@@ -20,6 +20,7 @@
     "engines/browser/apps/chrome-extension/images",
     ".build/open-browser-use",
     ".build/open-computer-use",
+    ".build/FreeUse.app",
     "examples/browser.json",
     "packages/bridge/src",
     "packages/bridge/package.json",

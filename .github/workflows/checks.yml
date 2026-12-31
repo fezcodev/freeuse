@@ -80,12 +80,12 @@ jobs:
       - run: npm test
       - run: make browser
       - run: npm run test:native
-      - name: Swift release build, beside the display configuration, observation and web area tests
+      - name: Swift release build, beside the display configuration, observation, web area and window capture tests
         if: needs.changes.outputs.swift != 'false'
         run: |
           make desktop & build=$!
           swift test --package-path engines/desktop --scratch-path "$RUNNER_TEMP/swift-tests" \
-            --filter 'VirtualDisplayConfigTests|SelectiveObservationTests|WebAreaWaitTests' || tests=$?
+            --filter 'VirtualDisplayConfigTests|SelectiveObservationTests|WebAreaWaitTests|WindowCaptureGeometryTests' || tests=$?
           wait "$build"
           exit "${tests:-0}"
       - run: npm run test:smoke

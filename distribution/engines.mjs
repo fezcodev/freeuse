@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const pkg = JSON.parse(readFileSync(join(root, 'package.json')));
 export const engines = ['open-browser-use', 'open-computer-use'];
+// What the build puts in .build for an engine; on macOS the desktop engine is an app folder (see Makefile).
+export const artifact = name => (process.platform === 'darwin' && name === 'open-computer-use' ? 'FreeUse.app' : name);
+export const executable = name => (artifact(name) === name ? name : join(artifact(name), 'Contents/MacOS', name));
 
 function nativeRoot() {
   const name = `freeuse-${process.platform}-${process.arch}`;
@@ -19,7 +22,7 @@ function nativeRoot() {
 
 export function binary(name) {
   if (!engines.includes(name)) throw new Error(`Unknown FreeUse engine: ${name}`);
-  const path = join(pkg.freeuseNative ? nativeRoot() : root, '.build', name);
+  const path = join(pkg.freeuseNative ? nativeRoot() : root, '.build', executable(name));
   try {
     accessSync(path, constants.X_OK);
     if (statSync(path).isFile()) return path;
