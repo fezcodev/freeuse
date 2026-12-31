@@ -8,4 +8,6 @@ FreeUse imports runtime sources from three MIT projects. Each import is a Git su
 | [engines/browser](engines/browser/LICENSE) | [iFurySt/open-browser-use v1.1.0](https://github.com/iFurySt/open-browser-use/tree/4a6373e63d40eaf74ed1d5b691e9054441529724) | go.mod, go.sum, apps/chrome-extension, cmd, internal, packages/open-browser-use-go |
 | [packages/bridge](packages/bridge/LICENSE) | [fezcodev/computer-use-bridge 2.2.0](https://github.com/fezcodev/computer-use-bridge/tree/bb169c9f0d1460fed792d400c677285d6aed6d03) | package.json, bin, src, dev, docs/routes.md |
 
+Not imported, but FreeUse's own: `apps/mac`, `bin`, `cli`, `distribution` and `test`. The app in `apps/mac` replaces two imported parts. The menu bar menu of computer-use-bridge (`src/menubar` and its `menubar` command) is removed. The permission window of Open Computer Use (`PermissionOnboardingApp.swift`) stays in the engine, but FreeUse's engine opens the FreeUse app instead when that is installed.
+
 Keep these notices with redistributed source. Upstream release automation, developer instructions, reference captures, and credentials are not part of the import. Review future updates as individual changes against the linked revisions. Do not pull entire upstream trees or replace the FreeUse build or release configuration.

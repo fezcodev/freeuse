@@ -1,7 +1,7 @@
 # Choosing a client route
 
 `computer-use-bridge connect SSH_HOST` always uses SSH to read the server settings and token.
-These routes carry the engines’ MCP tools only. The Mac menu writes local settings; the server and
+These routes carry the engines’ MCP tools only. The FreeUse app on the Mac writes local settings; the server and
 SSH stdio processes read those settings before dispatch. No management requests travel over MCP.
 
 | Selection | Route used after setup |

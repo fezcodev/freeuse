@@ -57,9 +57,11 @@ enum OpenComputerUseMain {
             if !json {
                 print(LockedUseDiagnostics.current().summary)
             }
-            if !json && !permissions.missingPermissions.isEmpty {
+            if !json && !permissions.missingPermissions.isEmpty && !PermissionSupport.openFreeUseApp() {
                 PermissionOnboardingApp.launch()
             }
+        case let .requestPermission(permission):
+            PermissionSupport.request(permission)
         case let .lockedUseStatus(json):
             let diagnostics = LockedUseDiagnostics.current()
             print(try json ? diagnostics.jsonText() : diagnostics.summary)
@@ -85,7 +87,7 @@ enum OpenComputerUseMain {
         case .version:
             print(resolvedOpenComputerUseVersion())
         case .launchOnboarding:
-            if !PermissionDiagnostics.current().allGranted {
+            if !PermissionDiagnostics.current().allGranted && !PermissionSupport.openFreeUseApp() {
                 PermissionOnboardingApp.launch()
             }
         }

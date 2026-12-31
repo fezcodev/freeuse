@@ -4,6 +4,7 @@ public enum OpenComputerUseCLICommand: Equatable {
     case launchOnboarding
     case mcp
     case doctor(json: Bool = false)
+    case requestPermission(SystemPermissionKind)
     case lockedUseStatus(json: Bool)
     case lockedUseManagement(action: String, validation: Bool)
     case listApps
@@ -36,7 +37,7 @@ public func shouldUseMacOSAppAgentProxy(
         return !runningFromLaunchServicesAppInstance
     case .mcp, .doctor, .lockedUseStatus, .listApps, .snapshot, .call:
         return true
-    case .lockedUseManagement, .turnEnded, .help, .version:
+    case .requestPermission, .lockedUseManagement, .turnEnded, .help, .version:
         return false
     }
 }
@@ -112,6 +113,12 @@ public func parseOpenComputerUseCLI(arguments: [String]) throws -> OpenComputerU
             return .doctor(json: true)
         }
         return try parseSimpleCommand(name: "doctor", arguments: Array(arguments.dropFirst()), result: .doctor())
+    case "request-permission":
+        switch Array(arguments.dropFirst()) {
+        case ["accessibility"]: return .requestPermission(.accessibility)
+        case ["screenshots"]: return .requestPermission(.screenRecording)
+        default: throw OpenComputerUseCLIError(message: "request-permission takes accessibility or screenshots", helpCommand: nil)
+        }
     case "locked-use":
         return try parseLockedUse(arguments: Array(arguments.dropFirst()))
     case "list-apps":
@@ -144,6 +151,8 @@ public func openComputerUseHelpText(command: String? = nil) -> String {
         Commands:
           mcp                  Start the stdio MCP server.
           doctor               Print permission status and launch onboarding if needed.
+          request-permission <accessibility|screenshots>
+                               Ask macOS for one permission. A person still has to allow it.
           locked-use status    Print experimental macOS Locked Use readiness.
           list-apps            Print running or recently used apps.
           snapshot <app>       Print the current accessibility snapshot for an app.

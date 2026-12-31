@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { HARD_DENY } from "./common.mjs";
 import { configPath, migrateConfig, normalizeConfig } from "./config.mjs";
 
-// Never forward filesystem paths, JSON excerpts or normalizeConfig's input values to the menu.
+// Never forward filesystem paths, JSON excerpts or normalizeConfig's input values to the app.
 export class PolicyError extends Error {}
 function safe(operation) {
   try { return operation(); } catch (err) {
@@ -31,7 +31,7 @@ function bundleIds(ids, existing) {
   for (const id of ids) {
     const pattern = existing && !existing.has(id) ? newId : literalId;
     if (typeof id !== "string" || id.length > 200 || !pattern.test(id)) {
-      // Ignore unusable legacy entries on read; never accept them in a menu edit.
+      // Ignore unusable legacy entries on read; never accept them in an edit.
       if (!existing) continue;
       throw new PolicyError("Expected exact bundle IDs.");
     }
@@ -107,8 +107,10 @@ export function applyPolicy(file, revision, patch, { appsSupported } = {}) {
     const after = JSON.stringify(cfg, null, 2) + "\n";
     const result = project(cfg, after, appsSupported);
 
-    // Serialize local menu writers and stage both replacements on the config filesystem.
+    // Serialize local writers and stage both replacements on the config filesystem.
     const lock = `${target}.policy-lock`;
+    // A save takes milliseconds. An older lock is left from a crash, and must not block Pause.
+    if (Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) > 60_000) rmSync(lock, { recursive: true, force: true });
     try { mkdirSync(lock, { mode: 0o700 }); } catch (err) {
       if (err.code === "EEXIST") throw new PolicyError("Bridge configuration is locked. Retry after the current edit.");
       throw err;
