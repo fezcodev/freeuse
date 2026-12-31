@@ -60,6 +60,6 @@ case "drag":
     for i in 1...40 { let t = Double(i) / 40; post(.leftMouseDragged, CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)); nap(0.025); if i == 20, args.count > 5 { let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", args[5]]; try? p.run(); p.waitUntilExit() } }
     nap(0.5); post(.leftMouseUp, b)
 case "type": for c in args[1] { var u = Array(String(c).utf16); for down in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)!; e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: &u); e.post(tap: .cghidEventTap); nap(0.02) } }
-case "key": for down in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(n[0]), keyDown: down)!; e.flags = args.count > 2 && args[2] == "cmd" ? .maskCommand : []; e.post(tap: .cghidEventTap); nap(0.05) }
+case "key": for down in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(n[0]), keyDown: down)!; e.flags = args.count > 2 ? (args[2] == "cmd" ? .maskCommand : .maskShift) : []; e.post(tap: .cghidEventTap); nap(0.05) }
 default: print("?")
 }

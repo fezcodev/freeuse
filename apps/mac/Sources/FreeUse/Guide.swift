@@ -26,7 +26,7 @@ struct GuidePanel: View {
 
     private var title: String {
         switch way {
-        case .drag: "Drag FreeUse into the list above, or turn it on there"
+        case .drag: "Drag FreeUse into the list, or turn it on there"
         case .pick: "Add FreeUse to the list above"
         case .turnOn: "Turn on FreeUse in the list above"
         }

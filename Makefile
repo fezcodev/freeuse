@@ -31,13 +31,14 @@ $(ENGINE): $(shell find engines/desktop/Package.swift engines/desktop/Package.re
 	codesign --force --sign "$(CODESIGN_IDENTITY)" "$(APP)"
 
 app:
-	swift build --package-path apps/mac -c release --product FreeUse
 	rm -rf "$(WINDOW)"
 	mkdir -p "$(WINDOW)/Contents/MacOS" "$(WINDOW)/Contents/Resources"
 	cp apps/mac/Info.plist "$(WINDOW)/Contents/Info.plist"
 	plutil -replace CFBundleShortVersionString -string "$$(node -p 'require("./package.json").version')" "$(WINDOW)/Contents/Info.plist"
 	cp apps/mac/FreeUse.icns "$(WINDOW)/Contents/Resources/"
-	cp "$$(swift build --package-path apps/mac -c release --show-bin-path)/FreeUse" "$(WINDOW)/Contents/MacOS/FreeUse"
+# Not `swift build`: it marks the program as built for macOS 14, which then draws the toolbar in its old style.
+	xcrun swiftc -O -whole-module-optimization -swift-version 5 -default-isolation MainActor -parse-as-library -module-name FreeUse \
+		-target "$$(uname -m)-apple-macosx14.0" -o "$(WINDOW)/Contents/MacOS/FreeUse" apps/mac/Sources/FreeUse/*.swift
 	codesign --force --sign "$(CODESIGN_IDENTITY)" "$(WINDOW)"
 
 # Draws apps/mac/FreeUse.icns anew from Brand.swift. A new icon means a new build of the engine too.

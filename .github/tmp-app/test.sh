@@ -6,6 +6,7 @@ make desktop > "$W/engine.txt" 2>&1 & ENGINE=$!
 make browser 2>&1 | tail -2
 make app 2>&1 | grep -E "error|\*\*\*" -A3
 otool -l .build/app/FreeUse.app/Contents/MacOS/FreeUse | grep -A5 LC_BUILD_VERSION
+
 swift test --package-path apps/mac 2>&1 | grep -E "error|Executed" | sort -u
 D() { "$W/drive" "$@"; }
 APP=com.fezcodev.freeuse
@@ -28,13 +29,42 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.fezco.freeuse.test.p
 echo "== before it is set up"; ditto .build/app/FreeUse.app "$W/FreeUse.app"; open "$W/FreeUse.app"; shot not-set-up 4; D press $APP "Copy"; pbpaste; echo; pkill -f "$W/FreeUse.app"; sleep 1; defaults delete $APP 2>/dev/null
 echo "== install"; node bin/freeuse.mjs app --config "$CFG"; ls -la /Applications/FreeUse.app/Contents ~/Library/Application\ Support/FreeUse
 open /Applications/FreeUse.app; shot welcome 5; D front; D tree $APP | cut -c1-200
-PW=Test1234; sudo dscl . -passwd /Users/runner $PW; echo "password set: $?"
+PW=Test1234; sudo sysadminctl -addUser tester -password $PW -admin 2>&1 | tail -1
 tcc() { sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access where client like '%freeuse%'"; }
-dialog() { for i in com.apple.SecurityAgent com.apple.LocalAuthentication.UIAgent com.apple.coreservices.uiagent com.apple.UserNotificationCenter com.apple.accessibility.universalAccessAuthWarn; do D windows $i 2>/dev/null | grep -q layer && { echo "dialog of $i"; D tree $i | cut -c1-200 | head -40; }; done; }
-sign_in() { sleep 2; shot "$1-password" 0; dialog; D type "$PW"; sleep 0.5; D key 36; sleep 3; }
-tile() { D windows $APP | awk '/layer 3/{print $3+260, $4+68}'; }
-echo "== guide"; tcc; D press $APP "Allow Control apps"; sleep 7; tcc; shot guide-1 0
-set -- $(tile); echo "tile at $*"; D drag $1 $2 900 560 "$OUT/guide-1-drag.png"; sleep 1; shot guide-1-dropped 0; D front; sign_in guide-1; shot guide-1-after 1; tcc; D windows $APP; D front
-echo "== second"; sleep 3; tcc; shot guide-2 0; set -- $(tile); echo "tile at $*"; D drag $1 $2 900 500 "$OUT/guide-2-drag.png"; sleep 1; shot guide-2-dropped 0; sign_in guide-2; shot guide-2-after 2; tcc; D windows $APP; D front; dialog
+sign_in() { sleep 2; shot "$1-password" 0; D key 48 shift; sleep 0.3; D key 0 cmd; D type tester; D key 48; sleep 0.3; D type "$PW"; sleep 0.5; shot "$1-typed" 0; D key 36; sleep 3; }
+tile() { D windows $APP | awk '/layer 3/{print $3+260, $4+68; exit}'; }
+paused() { python3 -c "import json;c=json.load(open('$CFG'));print({k:c.get(k) for k in ('pausedUntil','appsPaused','tabsPaused','ocuVisualCursor','ocuVirtualDisplay')},c['apps']['allow'])"; }
+open -a TextEdit "$PWD/README.md"; sleep 3
+node .github/tmp-app/client.mjs "$CFG" x 60 > "$W/agent.txt" 2>&1 & AGENT=$!
+sleep 4; open /Applications/FreeUse.app; sleep 2
+echo "== guide"; D press $APP "Allow Control apps"; sleep 9; shot guide-1 0
+set -- $(tile); D drag $1 $2 900 560 "$OUT/guide-1-drag.png"; sign_in guide-1; tcc; D windows $APP; D front
+echo "== second"; sleep 4; shot guide-2 0; set -- $(tile); D drag $1 $2 900 500 "$OUT/guide-2-drag.png"; sign_in guide-2; shot guide-2-after 2; tcc; D windows $APP; D front
+.build/FreeUse.app/Contents/MacOS/open-computer-use doctor --json; sleep 4
+echo "== an agent's session through all of it"; kill $AGENT; cat "$W/agent.txt" | cut -c1-200
 D tree $APP | cut -c1-160
+D press $APP Done; sleep 1; shot home 1; D tree $APP | cut -c1-160
+echo "== pause"; D press $APP "Pause for 15 minutes"; sleep 1.5; paused; shot paused 0; node .github/tmp-app/client.mjs "$CFG"
+D press $APP Resume; sleep 2; shot resume-asks 0; D key 53; sleep 1; paused; D tree $APP | cut -c1-160 | head -12
+echo "== update while it runs, with a build that approves by itself"
+rm -rf "$W/src"; cp -R . "$W/src"; sed -i '' 's/approver: OwnerApproval()/approver: TestApproval()/' "$W/src/apps/mac/Sources/FreeUse/App.swift"; echo 'final class TestApproval: Approving { func approve(_ r: String) async throws { NSLog("APPROVE \(r)"); try await Task.sleep(for: .seconds(1)) }; func cancel() {} }' >> "$W/src/apps/mac/Sources/FreeUse/App.swift"
+make -C "$W/src" app 2>&1 | grep error; rm -rf .build/app; cp -R "$W/src/.build/app" .build/app
+D key 13 cmd; sleep 1; echo "policy after closing (1 is accessory): $(D policy $APP)"
+node bin/freeuse.mjs app --config "$CFG"; sleep 4; echo "back in the menu bar: policy $(D policy $APP), front $(D front)"; D windows $APP
 .build/FreeUse.app/Contents/MacOS/open-computer-use doctor --json
+open /Applications/FreeUse.app; sleep 2; open /Applications/FreeUse.app; sleep 1; echo "processes: $(pgrep -f /Applications/FreeUse.app | wc -l), engines: $(pgrep -f 'open-computer-use mcp' | wc -l)"; D windows $APP; D front
+D press $APP Resume; sleep 0.5; shot resuming 0; sleep 2; paused
+echo "== switches"; D press $APP Browser; sleep 1; paused; D press $APP Browser; sleep 0.4; shot browser-waits 0; sleep 2; paused
+echo "== apps by keyboard"; D key 19 cmd; sleep 1; shot apps 0; D tree $APP | cut -c1-200; D press $APP Notes Remove; sleep 1; paused
+D press $APP "Add App"; sleep 3; shot picker 0; D type calc; sleep 1; shot picker-search 0; D tree $APP | cut -c1-150 | head -60; D press $APP "Allow Calculator"; sleep 2; paused; shot picker-allowed 0; D press $APP Done; sleep 1
+echo "== drop from the Finder"; open -R /System/Applications/Chess.app; sleep 3; osascript -e 'tell app "Finder" to set bounds of front window to {20, 60, 400, 500}' 2>&1; sleep 2; F=$(D frame com.apple.finder Chess); echo "Chess at $F"; shot finder 0
+set -- $F; D drag $(($1+$3/2)) $(($2+$4/2)) 800 450 "$OUT/drop.png"; sleep 3; paused; shot dropped 0
+echo "== settings"; open /Applications/FreeUse.app; sleep 1; D key 43 cmd; sleep 1; shot settings 0; D tree $APP | cut -c1-200; D press $APP "Show the agent’s cursor"; sleep 1; D press $APP "Agent Display"; sleep 2; paused
+echo "== menu"; D click 1353 14; sleep 1.5; shot menu 0; D key 53
+echo "== dark"; osascript -e 'tell app "System Events" to tell appearance preferences to set dark mode to true'; sleep 1; D key 18 cmd; shot home-dark 2; D key 19 cmd; shot apps-dark 1; D click 1353 14; shot menu-dark 1.5; D key 53; osascript -e 'tell app "System Events" to tell appearance preferences to set dark mode to false'
+echo "== server"; launchctl bootout gui/$(id -u)/dev.fezco.freeuse.test; D key 18 cmd; shot stopped 5; D press $APP "Start FreeUse"; sleep 6; shot started 0; D tree $APP | cut -c1-120 | head -8
+echo "== settings file broken"; cp "$CFG" "$W/good"; echo '{' > "$CFG"; shot broken 5; cp "$W/good" "$CFG"; sleep 4; D tree $APP | cut -c1-120 | head -5
+echo "== login item"; sfltool dumpbtm 2>/dev/null | grep -i -B3 -A12 "com.fezcodev.freeuse$" | head -40
+echo "== without the icon"; D key 43 cmd; sleep 1; D press $APP "Show in the menu bar"; sleep 1; shot no-icon 0; D key 13 cmd; sleep 2; echo "processes: $(pgrep -f /Applications/FreeUse.app | wc -l), helper: $(pgrep -f app-helper | wc -l)"; open /Applications/FreeUse.app; sleep 3; D windows $APP; sfltool dumpbtm 2>/dev/null | grep -i -c "com.fezcodev.freeuse$"
+echo "== cost at rest"; A=$(pgrep -f /Applications/FreeUse.app); H=$(pgrep -f app-helper); ps -o time=,rss= -p $A,$H; sleep 30; ps -o time=,rss= -p $A,$H; D key 43 cmd; D press $APP "Show in the menu bar"; sleep 1; D key 13 cmd; sleep 2; ps -o time=,rss= -p $A,$H; sleep 30; ps -o time=,rss= -p $A,$H
+ls -t ~/Library/Logs/DiagnosticReports | head -5
