@@ -87,7 +87,7 @@ enum Brand {
                 c.addPath(arc(in: art)); c.setLineWidth(1.6 * u); c.strokePath()
                 c.setBlendMode(.clear); c.addPath(pointer(in: art)); c.setLineWidth(3.4 * u); c.drawPath(using: .fillStroke); c.setBlendMode(.normal)
             case .paused:
-                for x in [1.6, 4.9] { c.addPath(CGPath(roundedRect: CGRect(x: x * u, y: 5 * u, width: 2.1 * u, height: 8.6 * u), cornerWidth: 0.9 * u, cornerHeight: 0.9 * u, transform: nil)) }
+                for x in [1.2, 4.3] { c.addPath(CGPath(roundedRect: CGRect(x: x * u, y: 5.2 * u, width: 1.9 * u, height: 7.6 * u), cornerWidth: 0.9 * u, cornerHeight: 0.9 * u, transform: nil)) }
                 c.fillPath()
             case .attention:
                 c.addPath(CGPath(roundedRect: CGRect(x: 3.2 * u, y: 8 * u, width: 2.3 * u, height: 6.6 * u), cornerWidth: 1 * u, cornerHeight: 1 * u, transform: nil))

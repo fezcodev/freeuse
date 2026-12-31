@@ -9,4 +9,12 @@ if getenv("SELF") == nil {
     setenv("SELF", "1", 1)
     posix_spawn(nil, Bundle.main.executablePath!, nil, &a, CommandLine.unsafeArgv, environ)
 }
-print("accessibility \(AXIsProcessTrusted()), screenshots \(CGPreflightScreenCaptureAccess()), as \(Bundle.main.bundleIdentifier ?? "none")")
+import ScreenCaptureKit
+let wait = DispatchSemaphore(value: 0)
+var seen = "no answer"
+SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, error in
+    seen = content.map { "yes, \($0.windows.count) windows" } ?? "no (\((error as NSError?)?.code ?? 0))"
+    wait.signal()
+}
+_ = wait.wait(timeout: .now() + 8)
+print("really sees the screen: \(seen); accessibility \(AXIsProcessTrusted()), screenshots \(CGPreflightScreenCaptureAccess()), as \(Bundle.main.bundleIdentifier ?? "none")")

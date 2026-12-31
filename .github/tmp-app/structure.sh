@@ -44,4 +44,23 @@ cp -R "$APP" "$W/Changed.app"; C=$W/Changed.app/Contents/Helpers/FreeUse.app
 plutil -replace CFBundleVersion -string 9 "$C/Contents/Info.plist"; codesign --force --sign - "$C"; codesign --force --sign - "$W/Changed.app"
 ask "6 engine itself rebuilt" "$C"
 rm -rf "$W/Changed.app" "$W/gone"
+
+E=$W/elsewhere; mkdir -p "$E"; ditto "$IN" "$E/FreeUse.app"
+ask "7 same engine in another folder, not inside an app" "$E/FreeUse.app"
+mkdir -p "$E/hidden/Library/Application Support/FreeUse"; ditto "$IN" "$E/hidden/Library/Application Support/FreeUse/FreeUse.app"
+ask "8 same engine in a support folder" "$E/hidden/Library/Application Support/FreeUse/FreeUse.app"
+for place in Contents/Library/LoginItems Contents/MacOS Contents/Resources; do
+  rm -rf "$W/P.app"; cp -R "$APP" "$W/P.app"; mkdir -p "$W/P.app/$place"; mv "$W/P.app/Contents/Helpers/FreeUse.app" "$W/P.app/$place/"; rmdir "$W/P.app/Contents/Helpers"; codesign --force --sign - "$W/P.app"
+  ask "9 inside, in $place" "$W/P.app/$place/FreeUse.app"
+done
+OUTER=com.fezcodev.freeuse
+codesign -d -r- "$APP" 2>/dev/null | sed -E 's/^#? ?designated => //' > "$W/r"; csreq -r "$W/r" -b "$W/r.bin"
+sudo sqlite3 "$DB" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceScreenCapture','$OUTER',0,2,4,1,X'$(xxd -p "$W/r.bin" | tr -d '\n')',0,'UNUSED',0,strftime('%s','now'))"
+sudo killall tccd; sleep 1
+ask "10 inside, with the outer app allowed for screenshots too" "$IN"
+sudo log show --last 25s --info --debug --predicate 'process == "tccd" AND eventMessage CONTAINS "ScreenCapture"' 2>/dev/null | grep -iE "freeuse|attribution|identifier" | cut -c 1-700 | tail -25
+plutil -replace CFBundleVersion -string 3 "$APP/Contents/Info.plist"; codesign --force --sign - "$APP"
+ask "11 the same after a rebuild of the outer app" "$IN"
+sudo sqlite3 "$DB" "delete from access where client='$OUTER'"
+rm -rf "$W/P.app" "$E"
 sudo sqlite3 "$DB" "delete from access where client='$ID'"; sudo killall tccd

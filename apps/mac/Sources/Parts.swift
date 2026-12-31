@@ -183,7 +183,7 @@ struct IconRow: View {
         HStack(spacing: -size * 0.16) {
             ForEach(apps.prefix(limit)) { Image(nsImage: $0.icon).resizable().frame(width: size, height: size) }
             if apps.count > limit {
-                Text("+\(apps.count - limit)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, size * 0.3)
+                Text("+\(apps.count - limit)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).fixedSize().padding(.leading, size * 0.3)
             }
         }
         .accessibilityHidden(true)

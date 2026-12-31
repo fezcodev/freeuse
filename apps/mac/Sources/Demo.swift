@@ -149,7 +149,7 @@ enum Demo {
             reset(); setup(); status.refresh()
             await pause(0.4)
             guard let button = status.item.button, let w = button.window else { continue }
-            let rect = CGRect(x: w.frame.midX - 50, y: 0, width: 380, height: 450)
+            let rect = CGRect(x: NSScreen.screens[0].frame.maxX - 400, y: 0, width: 400, height: 450)
             let menu = status.item.menu!
             // The open menu blocks this function, so a second thread asks for the picture and closes it.
             let target = out
