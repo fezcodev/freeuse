@@ -13,6 +13,9 @@ enum Demo {
     static func main() {
         let args = CommandLine.arguments
         if args.count > 2, args[1] == "--iconset" { return iconset(URL(fileURLWithPath: args[2])) }
+        if args.count > 2, args[1] == "--ask" {
+            let p = Process(); p.executableURL = URL(fileURLWithPath: args[2]); try? p.run(); return p.waitUntilExit()
+        }
         out = URL(fileURLWithPath: args.count > 1 ? args[1] : "/tmp/shots")
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
@@ -170,7 +173,7 @@ enum Demo {
         let host = NSHostingView(rootView: view)
         host.frame.size = host.fittingSize
         let panel = KeyPanel(contentRect: host.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.level = .floating
+        panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false; panel.level = .floating
         panel.contentView = host
         return panel
     }
@@ -190,12 +193,17 @@ enum Demo {
         let top = NSScreen.screens[0].frame.maxY
         let x = bounds.minX + 230 + (bounds.width - 230 - panel.frame.width) / 2
         // Right under the list, where the panel of today finds it through Accessibility.
-        panel.setFrameOrigin(NSPoint(x: x, y: top - bounds.minY - bounds.height * 0.825 - panel.frame.height - 12))
+        panel.setFrameOrigin(NSPoint(x: x, y: top - bounds.minY - bounds.height * (ProcessInfo.processInfo.operatingSystemVersion.majorVersion > 26 ? 0.892 : 0.825) - panel.frame.height - 12))
         panel.orderFrontRegardless()
         await pause(1)
-        await ask("guide-\(dark ? "dark" : "light")", bounds.insetBy(dx: -44, dy: -44).union(CGRect(x: x, y: bounds.maxY, width: 100, height: panel.frame.height + 10)))
+        await ask("guide-\(dark ? "dark" : "light")", bounds.insetBy(dx: -44, dy: -44).union(CGRect(x: x, y: bounds.maxY, width: 100, height: panel.frame.height + 50)))
         panel.orderOut(nil)
         if dark { app.terminate() } else { app.hide() }
+        await pause(0.5)
+        let later = Demo.panel(GuidePanel(permission: .accessibility, steps: true), radius: 24)
+        later.center(); later.orderFrontRegardless(); await pause(0.8)
+        await ask("guide-steps-\(dark ? "dark" : "light")", around(later, 30))
+        later.orderOut(nil)
     }
 
     static func compact(_ dark: Bool) async {

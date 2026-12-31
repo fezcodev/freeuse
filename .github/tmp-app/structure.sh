@@ -28,39 +28,23 @@ P
   launchctl bootstrap gui/$(id -u) "$W/a.plist"; for _ in $(seq 40); do [ -f "$o" ] && break; sleep 0.5; done; launchctl bootout gui/$(id -u)/tmp.app 2>/dev/null
   echo "RESULT $1: $(cat "$o")"
 }
+cp -R "$OLD" "$W/ungranted.app"
 ask "1 not allowed yet" "$OLD"
 grant "$OLD"; hash "$OLD"
 ask "2 engine alone, as today" "$OLD"
-mkdir -p "$APP/Contents/Helpers"; ditto "$OLD" "$APP/Contents/Helpers/FreeUse.app"; IN=$APP/Contents/Helpers/FreeUse.app
-codesign --force --sign - "$APP"; codesign --verify --deep --strict -v "$APP"; hash "$IN"; hash "$APP"
-mv "$W/old" "$W/gone"
-ask "3 same engine moved inside the new app" "$IN"
-plutil -replace CFBundleVersion -string 2 "$APP/Contents/Info.plist"; echo "changed" > "$APP/Contents/Resources/window.txt"; codesign --force --sign - "$APP"; hash "$IN"; hash "$APP"
-ask "4 app around it rebuilt" "$IN"
-cp -R "$APP" "$W/FreeUse2.app"; rm -rf "$APP"; mv "$W/FreeUse2.app" "$APP"
-ask "5 whole app replaced by a copy" "$IN"
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
-cp -R "$APP" "$W/Changed.app"; C=$W/Changed.app/Contents/Helpers/FreeUse.app
-plutil -replace CFBundleVersion -string 9 "$C/Contents/Info.plist"; codesign --force --sign - "$C"; codesign --force --sign - "$W/Changed.app"
-ask "6 engine itself rebuilt" "$C"
-rm -rf "$W/Changed.app" "$W/gone"
-
-E=$W/elsewhere; mkdir -p "$E"; ditto "$IN" "$E/FreeUse.app"
-ask "7 same engine in another folder, not inside an app" "$E/FreeUse.app"
-mkdir -p "$E/hidden/Library/Application Support/FreeUse"; ditto "$IN" "$E/hidden/Library/Application Support/FreeUse/FreeUse.app"
-ask "8 same engine in a support folder" "$E/hidden/Library/Application Support/FreeUse/FreeUse.app"
-for place in Contents/Library/LoginItems Contents/MacOS Contents/Resources; do
-  rm -rf "$W/P.app"; cp -R "$APP" "$W/P.app"; mkdir -p "$W/P.app/$place"; mv "$W/P.app/Contents/Helpers/FreeUse.app" "$W/P.app/$place/"; rmdir "$W/P.app/Contents/Helpers"; codesign --force --sign - "$W/P.app"
-  ask "9 inside, in $place" "$W/P.app/$place/FreeUse.app"
-done
-OUTER=com.fezcodev.freeuse
-codesign -d -r- "$APP" 2>/dev/null | sed -E 's/^#? ?designated => //' > "$W/r"; csreq -r "$W/r" -b "$W/r.bin"
-sudo sqlite3 "$DB" "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceScreenCapture','$OUTER',0,2,4,1,X'$(xxd -p "$W/r.bin" | tr -d '\n')',0,'UNUSED',0,strftime('%s','now'))"
-sudo killall tccd; sleep 1
-ask "10 inside, with the outer app allowed for screenshots too" "$IN"
-sudo log show --last 25s --info --debug --predicate 'process == "tccd" AND eventMessage CONTAINS "ScreenCapture"' 2>/dev/null | grep -iE "freeuse|attribution|identifier" | cut -c 1-700 | tail -25
-plutil -replace CFBundleVersion -string 3 "$APP/Contents/Info.plist"; codesign --force --sign - "$APP"
-ask "11 the same after a rebuild of the outer app" "$IN"
-sudo sqlite3 "$DB" "delete from access where client='$OUTER'"
-rm -rf "$W/P.app" "$E"
-sudo sqlite3 "$DB" "delete from access where client='$ID'"; sudo killall tccd
+SUPPORT="$HOME/Library/Application Support/FreeUse"; mkdir -p "$SUPPORT"; ditto "$OLD" "$SUPPORT/FreeUse.app"; rm -rf "$W/old"; IN=$SUPPORT/FreeUse.app
+hash "$IN"
+ask "3 same engine moved to the support folder" "$IN"
+hash "$APP"; plutil -replace CFBundleVersion -string 2 "$APP/Contents/Info.plist"; codesign --force --sign - "$APP"; hash "$APP"
+ask "4 window app changed and signed again" "$IN"
+rm -rf /Applications/FreeUse.app; cp -R "$APP" /Applications/FreeUse.app
+/Applications/FreeUse.app/Contents/MacOS/FreeUse --ask "$IN/Contents/MacOS/open-computer-use" > "$W/from-app" 2>&1; echo "RESULT 5 the window app asks the engine: $(cat "$W/from-app")"
+LS=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+$LS -f "$IN"; pkill -x UserNotificationCenter; pkill -x "System Settings"; sleep 1
+open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"; sleep 10; screencapture -x "$2/list-accessibility.png"
+open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"; sleep 6; screencapture -x "$2/list-screen.png"; pkill -x "System Settings"
+# With an engine of the same name at work: does a normal open show the window app, and only one of it?
+open /Applications/FreeUse.app; sleep 2; open /Applications/FreeUse.app; sleep 2; echo "RESULT 6 window apps after opening twice: $(pgrep -f /Applications/FreeUse.app/Contents/MacOS/FreeUse | wc -l)"; pkill -f /Applications/FreeUse.app
+mdfind "kMDItemFSName == 'FreeUse.app'" | sed 's/^/Spotlight finds: /'
+plutil -replace CFBundleVersion -string 9 "$IN/Contents/Info.plist"; codesign --force --sign - "$IN"
+ask "7 engine itself rebuilt" "$IN"

@@ -7,7 +7,7 @@ struct HomePage: View {
         let crowded = model.needsPermission
         VStack(spacing: 0) {
             Emblem(model: model, size: crowded ? 72 : 92)
-            Text(model.headline).font(.system(size: 31, weight: .bold)).contentTransition(.numericText()).padding(.top, 10)
+            Text(model.headline).font(.system(size: 31, weight: .bold)).contentTransition(.opacity).padding(.top, 10)
                 .accessibilityAddTraits(.isHeader)
             Text(model.detail).font(.system(size: 15)).foregroundStyle(.secondary).monospacedDigit().padding(.top, 5)
             control.padding(.top, crowded ? 16 : 22)

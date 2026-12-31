@@ -9,7 +9,7 @@ cp "$W/FreeUse.iconset/icon_512x512@2x.png" "$OUT/icon.png"
 cat > "$A/Contents/Info.plist" <<'P'
 <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.fezcodev.freeuse</string><key>CFBundleName</key><string>FreeUse</string><key>CFBundleExecutable</key><string>FreeUse</string><key>CFBundleIconFile</key><string>FreeUse</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>LSMinimumSystemVersion</key><string>14.0</string><key>NSHighResolutionCapable</key><true/></dict></plist>
 P
-bash .github/tmp-app/structure.sh "$A" 2>&1 | tee "$OUT/structure.txt"
+codesign --force --sign - "$A"
 "$W/display" > "$W/display.txt" & sleep 7; cat "$W/display.txt"
 defaults write com.apple.dock autohide -bool true; killall Dock; sleep 2
 open -n "$A" --args "$OUT"
@@ -20,5 +20,5 @@ for _ in $(seq 1500); do
   pgrep -xq FreeUse || { echo "app is gone"; ls -t ~/Library/Logs/DiagnosticReports | head; cat $(ls -t ~/Library/Logs/DiagnosticReports/FreeUse* | head -1) | head -80; break; }
   sleep 0.1
 done
-bash .github/tmp-app/list.sh "$A" "$OUT"; rm -f "$OUT"/*.tiff "$OUT"/*.req; ls -la "$OUT"; sips -g pixelWidth "$OUT/home-light.png"
+bash .github/tmp-app/structure.sh "$A" "$OUT" > "$OUT/structure.txt" 2>&1; cat "$OUT/structure.txt"; rm -f "$OUT"/*.tiff "$OUT"/*.req; ls -la "$OUT"; sips -g pixelWidth "$OUT/home-light.png"
 kill %1; true

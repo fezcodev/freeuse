@@ -4,8 +4,8 @@ import SwiftUI
 enum Permission: String, CaseIterable, Identifiable {
     case accessibility, screenshots
     var id: Self { self }
-    var title: String { self == .accessibility ? "Accessibility" : "Screenshots" }
-    var why: String { self == .accessibility ? "Lets agents click and type in the apps you allow" : "Lets agents see where to click" }
+    var title: String { self == .accessibility ? "Control apps" : "See the screen" }
+    var why: String { self == .accessibility ? "Lets agents click and type in the apps you allow" : "Lets agents take screenshots, to know where to click" }
     var symbol: String { self == .accessibility ? "figure.arms.open" : "camera.viewfinder" }
     var settings: URL { URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + (self == .accessibility ? "Accessibility" : "ScreenCapture"))! }
 }

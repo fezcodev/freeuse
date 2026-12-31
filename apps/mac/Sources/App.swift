@@ -127,6 +127,9 @@ final class StatusMenu: NSObject {
             item.image = image
             if let subtitle, #available(macOS 14.4, *) { item.subtitle = subtitle }
             if let on { item.state = on ? .on : .off }
+            #if compiler(>=6.4)
+            if #available(macOS 27, *) { item.preferredImageVisibility = .visible }
+            #endif
             menu.addItem(item)
         }
         if model.needsPermission && !model.paused {

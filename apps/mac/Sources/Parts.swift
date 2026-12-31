@@ -125,7 +125,6 @@ struct Dashes: View {
 struct Emblem: View {
     let model: Model
     var size: CGFloat = 92
-    @State private var turn = 0.0
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
@@ -142,10 +141,12 @@ struct Emblem: View {
             case .off:
                 if model.working > 0 && model.serverUp && !model.needsPermission {
                     Circle().stroke(Color.primary.opacity(0.08), lineWidth: 3.5)
-                    Circle().trim(from: 0, to: 0.42)
+                    TimelineView(.animation(minimumInterval: 1 / 60, paused: still)) { context in
+                        let turn = still ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6 * 360
+                        Circle().trim(from: 0, to: 0.42)
                         .stroke(AngularGradient(colors: [Brand.sky.opacity(0), Brand.sky, Brand.pink], center: .center, startAngle: .zero, endAngle: .degrees(152)), style: .init(lineWidth: 3.5, lineCap: .round))
                         .rotationEffect(.degrees(turn - 60))
-                        .onAppear { if !still { withAnimation(.linear(duration: 2.6).repeatForever(autoreverses: false)) { turn = 360 } } }
+                    }
                 }
             }
         }

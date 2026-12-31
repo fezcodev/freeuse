@@ -55,7 +55,7 @@ struct AppsPage: View {
         VStack(spacing: 6) {
             Image(nsImage: app.icon).resizable().frame(width: 96, height: 96).shadow(color: .black.opacity(0.25), radius: 14, y: 8)
             Text("Drop to allow \(app.name)").font(.system(size: 22, weight: .bold)).padding(.top, 8)
-            Text("macOS then asks for your fingerprint or password.").font(.system(size: 14)).foregroundStyle(.secondary)
+            Text("You confirm it with Touch ID or your password.").font(.system(size: 14)).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ZStack { Brand.base; Color.accentColor.opacity(0.09) }.clipShape(.rect(cornerRadius: 26, style: .continuous)) }
