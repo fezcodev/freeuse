@@ -3,7 +3,7 @@ W=$RUNNER_TEMP/app; OUT=$PWD/shots; mkdir -p "$W" "$OUT"; sw_vers; xcrun swift -
 clang -fobjc-arc -framework AppKit -o "$W/display" .github/tmp-app/display.m || exit 1
 A=$W/FreeUse.app; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources"
 xcrun swiftc -O -swift-version 5 -default-isolation MainActor -parse-as-library -target arm64-apple-macosx14.0 -o "$A/Contents/MacOS/FreeUse" apps/mac/Sources/*.swift 2>&1 | grep -E "error|warning: var" -A4
-[ -x "$A/Contents/MacOS/FreeUse" ] || exit 1
+[ -x "$A/Contents/MacOS/FreeUse" ] || { echo "did not compile"; exit 1; }
 "$A/Contents/MacOS/FreeUse" --iconset "$W/FreeUse.iconset"; iconutil -c icns -o "$A/Contents/Resources/FreeUse.icns" "$W/FreeUse.iconset"
 cp "$W/FreeUse.iconset/icon_512x512@2x.png" "$OUT/icon.png"
 cat > "$A/Contents/Info.plist" <<'P'
