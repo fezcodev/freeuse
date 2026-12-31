@@ -97,7 +97,7 @@ test('MCP instructions adapt to backgroundOnly, autoFocusEmulation, and desktop 
     assert.match(ins, /Browser backgroundOnly is enabled/);
     assert.match(ins, /autoFocusEmulation is enabled/);
     assert.match(ins, /enabled automatically on open_tab and claim_tab/);
-    assert.doesNotMatch(ins, /Send Emulation\.setFocusEmulationEnabled/);
+    assert.match(ins, /5 minutes without a call .* send cdp Emulation\.setFocusEmulationEnabled \{enabled: true\} for it yourself/);
     assert.match(ins, /close_tab/);
     assert.match(ins, /timeout_ms up to 20000/);
     assert.match(ins, /animates the on-page cursor automatically/);
@@ -119,6 +119,6 @@ test('MCP instructions adapt to backgroundOnly, autoFocusEmulation, and desktop 
   assert.doesNotMatch(header, /Browser backgroundOnly is enabled/);
 
   const obuManual = buildObuInstructions(desktopCfg);
-  assert.match(obuManual, /Send Emulation\.setFocusEmulationEnabled/);
+  assert.match(obuManual, /enabled automatically before CDP mouse or keyboard input/);
   assert.match(obuManual, /unless working in a dedicated agent browser/);
 });
