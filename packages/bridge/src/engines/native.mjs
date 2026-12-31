@@ -15,10 +15,10 @@ export const ocuChild = (cfg, label) => new McpChild({
   name: "open-computer-use",
   command: findOcu(cfg),
   args: ["mcp"],
-  // Only an explicit setting overrides the engine's own default (its cursor is on).
+  // Agent Display is off unless it was turned on here. The cursor follows the engine's own default (on).
   env: {
     ...(typeof cfg.ocuVisualCursor === "boolean" ? { OPEN_COMPUTER_USE_VISUAL_CURSOR: cfg.ocuVisualCursor ? "1" : "0" } : {}),
-    ...(typeof cfg.ocuVirtualDisplay === "boolean" ? { OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED: String(cfg.ocuVirtualDisplay) } : {}),
+    OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED: String(cfg.ocuVirtualDisplay === true),
   },
   label,
   missing: 'open-computer-use not found; run "computer-use-bridge setup" or set ocuCommand in the config',

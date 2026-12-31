@@ -214,6 +214,8 @@ final class Guide {
 
     private func follow() {
         guard let panel else { return }
+        // Nobody is at it any more, and each check starts the engine.
+        if Date.now.timeIntervalSince(opened) > 600 { return close() }
         guard let settings = NSRunningApplication.runningApplications(withBundleIdentifier: Self.settingsID).first else {
             // Somebody quit System Settings.
             if Date.now.timeIntervalSince(opened) > 8 { close() }

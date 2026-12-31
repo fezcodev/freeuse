@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -104,10 +104,16 @@ test("external changes invalidate the entire revision; competing writers and bac
   const current = readPolicy(file, mac);
   mkdirSync(`${file}.policy-lock`);
   assert.throws(() => pause(current));
+  assert.equal(contents(file), edited);
   rmSync(`${file}.policy-lock`, { recursive: true });
   mkdirSync(`${file}.bak.live`);
   assert.throws(() => pause(current));
   assert.equal(contents(file), edited);
+  rmSync(`${file}.bak.live`, { recursive: true });
+  // Left from a crash.
+  mkdirSync(`${file}.policy-lock`);
+  utimesSync(`${file}.policy-lock`, new Date(0), new Date(0));
+  assert.equal(pause(current).pausedUntil, -1);
 });
 
 test("Linux tabs only and macOS apps only reject controls for missing engines", (t) => {

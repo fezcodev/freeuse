@@ -77,7 +77,7 @@ test("timed and individual pauses gate cached tools; broken config fails closed 
 
 test("cursor and display changes replace only the idle desktop engine, never an in-flight action", async (t) => {
   const { s, source, apps, tabs } = await fixture(t);
-  assert.deepEqual(apps[0].env, {});
+  assert.deepEqual(apps[0].env, { OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED: "false" });
   let release;
   apps[0].request = () => new Promise((resolve) => { release = resolve; });
   const pending = s.callTool("click", { app });

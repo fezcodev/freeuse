@@ -69,7 +69,8 @@ enum Change: Equatable {
         case .browser(true): "let agents use tabs in your browser"
         case .macApps(true): "let agents use the Mac apps you allowed"
         case .agentDisplay(true): "let agents move windows to an extra screen"
-        case .allow(_, let name): "let agents use \(name)"
+        // An app can carry any name. Its ID is what gets allowed.
+        case .allow(let id, let name): "let agents use \(name) (\(id))"
         default: nil
         }
     }

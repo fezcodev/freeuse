@@ -10,6 +10,8 @@ WINDOW := .build/app/FreeUse.app
 # to its signature: with one certificate they outlast a rebuild, with the ad hoc default they do not.
 CODESIGN_IDENTITY ?= -
 
+# A program whose signing failed must not count as built.
+.DELETE_ON_ERROR:
 .PHONY: build browser desktop app icon test-native
 build: browser desktop
 

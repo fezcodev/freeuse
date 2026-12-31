@@ -75,6 +75,7 @@ final class ModelTests: XCTestCase {
         let less: [Change] = [.pause(minutes: 15), .pause(minutes: nil), .browser(false), .macApps(false), .agentDisplay(false), .remove(id: "a.b"), .cursor(true), .cursor(false)]
         for change in more { XCTAssertNotNil(change.approval, "\(change)") }
         for change in less { XCTAssertNil(change.approval, "\(change)") }
+        XCTAssertEqual(Change.allow(id: "a.b", name: "Notes").approval, "let agents use Notes (a.b)")
     }
 
     func testATimedPauseNeverShortensAnother() async {

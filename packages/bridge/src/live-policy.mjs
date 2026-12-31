@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { HARD_DENY } from "./common.mjs";
 import { configPath, migrateConfig, normalizeConfig } from "./config.mjs";
 
@@ -109,6 +109,8 @@ export function applyPolicy(file, revision, patch, { appsSupported } = {}) {
 
     // Serialize local writers and stage both replacements on the config filesystem.
     const lock = `${target}.policy-lock`;
+    // A save takes milliseconds. An older lock is left from a crash, and must not block Pause.
+    if (Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) > 60_000) rmSync(lock, { recursive: true, force: true });
     try { mkdirSync(lock, { mode: 0o700 }); } catch (err) {
       if (err.code === "EEXIST") throw new PolicyError("Bridge configuration is locked. Retry after the current edit.");
       throw err;
