@@ -159,7 +159,7 @@ export function normalizeConfig(raw, { file = "config", approveAll = false, apps
   cfg.tabsOn = tabs.engine !== "off";
   setAllowlist(cfg, apps.allow);
   cfg.idleMinutes ??= 30;
-  cfg.maxSessions ??= 4;
+  cfg.maxSessions ??= 32;
   cfg.engineIdleMinutes ??= 10;
   if (typeof cfg.engineIdleMinutes !== "number" || !(cfg.engineIdleMinutes >= 0)) throw new Error("engineIdleMinutes must be a number >= 0 (0 disables)");
   cfg.turnEndSeconds ??= 120;
