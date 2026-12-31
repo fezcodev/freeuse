@@ -201,7 +201,7 @@ enum SnapshotBuilder {
 
         let permissions = PermissionDiagnostics.current()
         guard permissions.accessibilityTrusted else {
-            throw ComputerUseError.permissionDenied("Accessibility permission is required. Run `open-computer-use doctor` and grant access to Open Computer Use.")
+            throw ComputerUseError.permissionDenied("Accessibility permission is required. Someone at the Mac can allow it in the FreeUse app.")
         }
 
         let appElement = AXUIElementCreateApplication(app.pid)
@@ -2458,7 +2458,7 @@ extension SnapshotBuilder {
         }
 
         guard PermissionDiagnostics.current().accessibilityTrusted else {
-            throw ComputerUseError.permissionDenied("Accessibility permission is required. Run `open-computer-use doctor` and grant access to Open Computer Use.")
+            throw ComputerUseError.permissionDenied("Accessibility permission is required. Someone at the Mac can allow it in the FreeUse app.")
         }
 
         let appElement = AXUIElementCreateApplication(app.pid)

@@ -89,10 +89,10 @@ struct HomePage: View {
     private var footer: some View {
         Button { model.place = .settings } label: {
             HStack(spacing: 6) {
-                let missing = model.hasMacApps ? model.missing.count : 0
+                let missing = model.needsPermission ? model.missing.count : 0
                 let fine = missing == 0 && model.serverUp
                 Image(systemName: fine ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(fine ? Brand.good : Brand.warn)
-                Text(fine ? "Permissions and server are fine" : model.serverUp ? "Server is running. \(missing == 2 ? "Two permissions are" : "One permission is") missing." : "The server doesn’t answer")
+                Text(fine ? (model.macAppsOn ? "Permissions and server are fine" : "Server is fine") : model.serverUp ? "Server is running. \(missing == 2 ? "Two permissions are" : "One permission is") missing." : "The server doesn’t answer")
             }
             .font(.system(size: 12)).foregroundStyle(.secondary).contentShape(.rect)
         }

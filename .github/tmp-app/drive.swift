@@ -16,9 +16,10 @@ func kids(_ e: AXUIElement) -> [AXUIElement] { value(e, "AXChildren") as? [AXUIE
 func walk(_ e: AXUIElement, _ depth: Int = 0, _ f: (AXUIElement, Int) -> Bool) -> Bool { if f(e, depth) { return true }; if depth > 40 { return false }; for k in kids(e) where walk(k, depth + 1, f) { return true }; return false }
 func find(_ id: String, _ want: String) -> AXUIElement? {
     var hit: AXUIElement?
-    for exact in [true, false] {
+    let usable: Set = ["AXButton", "AXCheckBox", "AXRadioButton", "AXSwitch", "AXTextField"]
+    for (exact, any) in [(true, false), (true, true), (false, false), (false, true)] {
         for w in value(root(id), "AXWindows") as? [AXUIElement] ?? [] {
-            _ = walk(w) { e, _ in let l = label(e); if exact ? l.components(separatedBy: " | ").contains(want) : l.contains(want), rect(e).width > 0 { hit = e; return true }; return false }
+            _ = walk(w) { e, _ in let l = label(e); guard any || usable.contains(text(e, "AXRole")) else { return false }; if exact ? l.components(separatedBy: " | ").contains(want) : l.contains(want), rect(e).width > 0 { hit = e; return true }; return false }
             if hit != nil { return hit }
         }
     }
@@ -53,6 +54,21 @@ case "windows":
     }
 case "front": print(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")
 case "policy": print(app(args[1]).map { "\($0.activationPolicy.rawValue)" } ?? "not running")
+case "layers":
+    for i in CGWindowListCopyWindowInfo(.optionOnScreenOnly, 0) as? [[String: Any]] ?? [] where (i[kCGWindowLayer as String] as? Int ?? 0) > 0 {
+        let b = CGRect(dictionaryRepresentation: i[kCGWindowBounds as String] as! NSDictionary)!
+        print("  \(i[kCGWindowOwnerName as String] ?? "?") layer \(i[kCGWindowLayer as String]!): \(Int(b.minX)) \(Int(b.minY)) \(Int(b.width)) \(Int(b.height))")
+    }
+case "status":
+    let bar = value(root(args[1]), "AXExtrasMenuBar"); print("extras bar: \(bar != nil)")
+    if let bar { for k in kids(bar as! AXUIElement) { print("status item \(label(k)) \(rect(k))"); if args.count > 2 { print("press \(AXUIElementPerformAction(k, "AXPress" as CFString).rawValue)") } } }
+case "menu":
+    guard let bar = value(root(args[1]), "AXExtrasMenuBar"), let k = kids(bar as! AXUIElement).first else { print("no status item"); exit(1) }
+    _ = walk(k) { e, d in print(String(repeating: "  ", count: d) + text(e, "AXRole") + " \"\(label(e))\" \(text(e, "AXMenuItemMarkChar"))" + ((value(e, "AXEnabled") as? Bool) == false ? " off" : "")); return false }
+case "choose":
+    guard let bar = value(root(args[1]), "AXExtrasMenuBar") else { print("no status item"); exit(1) }
+    let hit = walk(bar as! AXUIElement) { e, _ in guard text(e, "AXRole") == "AXMenuItem", label(e).contains(args[2]) else { return false }; print("choose \(args[2]): \(AXUIElementPerformAction(e, "AXPress" as CFString).rawValue)"); return true }
+    if !hit { print("NOT FOUND \(args[2])") }
 case "click": let p = CGPoint(x: n[0], y: n[1]); post(.mouseMoved, p); nap(0.1); post(.leftMouseDown, p); nap(0.08); post(.leftMouseUp, p)
 case "drag":
     let a = CGPoint(x: n[0], y: n[1]), b = CGPoint(x: n[2], y: n[3])

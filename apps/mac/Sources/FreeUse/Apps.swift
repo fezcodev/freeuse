@@ -7,7 +7,7 @@ struct AppsPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Allowed apps").font(.system(size: 28, weight: .bold)).accessibilityAddTraits(.isHeader)
-            Text(!model.hasMacApps ? "Mac apps aren’t set up on this Mac. Run freeuse setup with --allow." : model.apps.isEmpty ? "Agents can’t use any app on this Mac yet." : model.apps.count == 1 ? "Agents can use this app, and nothing else on this Mac." : "Agents can use these \(model.apps.count) apps, and nothing else on this Mac.")
+            Text(!model.hasMacApps ? "Mac apps aren’t set up on this Mac. Run freeuse setup with --allow." : model.apps.isEmpty ? "Agents can’t use any app on this Mac yet." : !model.macAppsOn ? "Mac apps are off. Agents can use these once you turn them on." : model.apps.count == 1 ? "Agents can use this app, and nothing else on this Mac." : "Agents can use these \(model.apps.count) apps, and nothing else on this Mac.")
                 .font(.system(size: 15)).foregroundStyle(.secondary).padding(.top, 5)
             if !model.hasMacApps { Spacer() } else if model.apps.isEmpty { empty } else { grid }
             HStack(spacing: 7) {
@@ -95,7 +95,7 @@ struct Tile: View {
         .onDeleteCommand { model.change(.remove(id: app.id)) }
         .contextMenu { Button("Remove \(app.name)", role: .destructive) { model.change(.remove(id: app.id)) } }
         .help(app.id)
-        .accessibilityElement(children: .ignore).accessibilityLabel(app.name)
+        .accessibilityElement(children: .ignore).accessibilityLabel(app.name).accessibilityAddTraits(.isImage)
         .accessibilityAction(named: "Remove") { model.change(.remove(id: app.id)) }
     }
 }
