@@ -73,6 +73,7 @@ enum Demo {
         NSApp.activate(ignoringOtherApps: true)
         home.window?.makeKeyAndOrderFront(nil)
         await pause(1)
+        model.alwaysMove = true
         for dark in [false, true] {
             NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             theme(dark)
@@ -148,7 +149,7 @@ enum Demo {
     }
 
     static func menus(_ dark: Bool) async {
-        for (name, setup) in [("menu", {}), ("menu-paused", { model.pause = .until(Date().addingTimeInterval(41 * 60), length: 3600) }), ("menu-missing", { model.granted = [] })] as [(String, () -> Void)] {
+        for (name, setup) in [("warmup", {}), ("menu", {}), ("menu-paused", { model.pause = .until(Date().addingTimeInterval(41 * 60), length: 3600) }), ("menu-missing", { model.granted = [] })] as [(String, () -> Void)] {
             reset(); setup(); status.refresh()
             await pause(0.4)
             guard let button = status.item.button, let w = button.window else { continue }
@@ -158,7 +159,7 @@ enum Demo {
             let target = out
             let label = "\(name)-\(dark ? "dark" : "light")"
             Thread.detachNewThread {
-                Thread.sleep(forTimeInterval: 1)
+                Thread.sleep(forTimeInterval: 2)
                 try? "\(Int(rect.minX)),0,\(Int(rect.width)),\(Int(rect.height))".write(to: target.appendingPathComponent(label + ".req"), atomically: true, encoding: .utf8)
                 for _ in 0..<80 { if FileManager.default.fileExists(atPath: target.appendingPathComponent(label + ".png").path) { break }; Thread.sleep(forTimeInterval: 0.1) }
                 RunLoop.main.perform(inModes: [.common, .eventTracking]) { MainActor.assumeIsolated { menu.cancelTracking() } }
@@ -169,11 +170,11 @@ enum Demo {
         }
     }
 
-    static func panel(_ view: some View, radius: CGFloat) -> NSPanel {
+    static func panel(_ view: some View, radius: CGFloat, shadow: Bool = true) -> NSPanel {
         let host = NSHostingView(rootView: view)
         host.frame.size = host.fittingSize
         let panel = KeyPanel(contentRect: host.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false; panel.level = .floating
+        panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = shadow; panel.level = .floating
         panel.contentView = host
         return panel
     }
@@ -210,13 +211,13 @@ enum Demo {
         NSApp.activate(ignoringOtherApps: true)
         for (name, setup, more) in [("b-menu", {}, false), ("b-paused", { model.pause = .until(Date().addingTimeInterval(41 * 60), length: 3600) }, false)] as [(String, () -> Void, Bool)] {
             reset(); setup(); status.refresh()
-            let p = panel(CompactPanel(model: model, more: more).modifier(PanelGlass(radius: 26)), radius: 26)
+            let p = panel(CompactPanel(model: model, more: more).modifier(PanelGlass(radius: 26)).shadow(color: .black.opacity(0.18), radius: 14, y: 6).padding(30), radius: 26, shadow: false)
             guard let w = status.item.button?.window else { return }
             let top = NSScreen.screens[0].frame.maxY
-            p.setFrameOrigin(NSPoint(x: w.frame.midX - p.frame.width / 2, y: w.frame.minY - p.frame.height - 6))
+            p.setFrameOrigin(NSPoint(x: w.frame.midX - p.frame.width / 2, y: w.frame.minY - p.frame.height + 24))
             p.orderFrontRegardless(); p.makeKey()
             await pause(0.8)
-            await ask("\(name)-\(dark ? "dark" : "light")", CGRect(x: p.frame.minX - 40, y: 0, width: p.frame.width + 80, height: top - p.frame.minY + 40))
+            await ask("\(name)-\(dark ? "dark" : "light")", CGRect(x: p.frame.minX - 10, y: 0, width: p.frame.width + 20, height: top - p.frame.minY + 10))
             p.orderOut(nil)
         }
         reset()

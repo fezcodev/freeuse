@@ -125,7 +125,8 @@ struct Dashes: View {
 struct Emblem: View {
     let model: Model
     var size: CGFloat = 92
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.accessibilityReduceMotion) private var lessMotion
+    private var still: Bool { lessMotion && !model.alwaysMove }
 
     var body: some View {
         ZStack {

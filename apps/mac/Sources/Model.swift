@@ -52,6 +52,8 @@ final class Model {
     var search = ""
     var dropping: AppItem?
     var hovered: String?
+    /// A Mac on a runner asks for less motion, but the film has to show it.
+    var alwaysMove = false
     var openApps: [AppItem] = []
     var otherApps: [AppItem] = []
     var blockedApps: [AppItem] = []
