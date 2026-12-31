@@ -14,6 +14,7 @@ struct AppItem: Identifiable, Equatable {
     let id: String
     let name: String
     let icon: NSImage
+    static func == (a: Self, b: Self) -> Bool { a.id == b.id }
 
     init?(id: String) {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
@@ -63,7 +64,7 @@ final class Model {
     var glyph: Brand.Glyph {
         if paused { return .paused }
         if needsPermission || !serverUp { return .attention }
-        return working > 0 ? .working : .ready
+        return .ready
     }
 
     var headline: String {

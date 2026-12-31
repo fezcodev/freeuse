@@ -7,7 +7,7 @@ struct SettingsPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Group("While agents work") {
-                    Row(symbol: "cursorarrow.motionlines", title: "Show the agent’s cursor", note: "See where an agent clicks. Your own pointer stays yours.") {
+                    Row(symbol: "cursorarrow.motionlines", title: "Show the agent’s cursor", note: "Watch where an agent clicks in your apps.") {
                         Toggle("Show the agent’s cursor", isOn: $model.cursor)
                     }
                     Row(symbol: "display.2", title: "Agent Display", badge: "Experimental", note: "Agents can move windows to an extra screen that you don’t see.", last: true) {

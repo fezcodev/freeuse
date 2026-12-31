@@ -19,7 +19,8 @@ struct CompactPanel: View {
             if model.paused {
                 Button { model.resume() } label: { Label("Resume", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(PillStyle(height: 36))
             } else {
-                HStack(spacing: 8) {
+                HStack(spacing: 7) {
+                    Image(systemName: "pause.fill").font(.system(size: 13)).foregroundStyle(.secondary).padding(.horizontal, 4).accessibilityLabel("Pause for")
                     pause("15 min", 15); pause("1 hour", 60); pause("Until I resume", nil)
                 }
             }

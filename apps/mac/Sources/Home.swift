@@ -10,7 +10,7 @@ struct HomePage: View {
             Text(model.headline).font(.system(size: 31, weight: .bold)).contentTransition(.numericText()).padding(.top, 10)
                 .accessibilityAddTraits(.isHeader)
             Text(model.detail).font(.system(size: 15)).foregroundStyle(.secondary).monospacedDigit().padding(.top, 5)
-            control.padding(.top, crowded ? 16 : 20)
+            control.padding(.top, crowded ? 16 : 22)
             Spacer(minLength: 18)
             if crowded {
                 VStack(spacing: 10) {
@@ -25,7 +25,7 @@ struct HomePage: View {
             .opacity(model.paused || !model.serverUp ? 0.72 : 1)
             footer.padding(.top, 16)
         }
-        .padding(.horizontal, 40).padding(.top, crowded ? 2 : 14).padding(.bottom, 18)
+        .padding(.horizontal, 40).padding(.top, crowded ? 2 : 22).padding(.bottom, 18)
     }
 
     @ViewBuilder private var control: some View {
@@ -56,27 +56,27 @@ struct HomePage: View {
     }
 
     private var browser: some View {
-        AccessCard(symbol: "globe", title: "Browser", on: $model.browserOn) {
-            Text(model.browserOn ? "Tabs in Brave, on any site" : "Agents can’t use any tab")
+        AccessCard(symbol: "globe", title: "Browser", on: $model.browserOn, compact: model.needsPermission,
+                   detail: model.browserOn ? "Tabs in Brave, on any site" : "Agents can’t use any tab") {
+            if model.browserOn && model.serverUp {
+                HStack(spacing: 6) { Circle().fill(Brand.good).frame(width: 7, height: 7); Text("Connected") }
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+            }
         }
     }
 
     private var macApps: some View {
-        AccessCard(symbol: "macwindow.on.rectangle", title: "Mac apps", on: $model.appsOn) {
-            if !model.appsOn { Text("Agents can’t use any app") }
-            else if model.needsPermission { Text("Waiting for your permission").foregroundStyle(Brand.warn) }
-            else if model.apps.isEmpty { Button("Choose the first app") { model.place = .apps }.buttonStyle(.link) }
-            else {
-                Button { model.place = .apps } label: {
-                    HStack(spacing: 8) {
-                        Text("Only these \(model.apps.count)")
-                        IconRow(apps: model.apps, size: 24)
-                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.tertiary)
-                    }
-                    .contentShape(.rect)
+        AccessCard(symbol: "macwindow.on.rectangle", title: "Mac apps", on: $model.appsOn, compact: model.needsPermission,
+                   detail: !model.appsOn ? "Agents can’t use any app" : model.needsPermission ? "Needs your permission" : model.apps.isEmpty ? "None allowed yet" : "Only the \(model.apps.count) you allow",
+                   detailColor: model.needsPermission ? Brand.warn : .secondary) {
+            Button { model.place = .apps } label: {
+                HStack(spacing: 7) {
+                    if model.apps.isEmpty { Text("Choose").font(.system(size: 13, weight: .medium)) } else { IconRow(apps: model.apps, size: 34, limit: 4) }
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(.tertiary)
                 }
-                .buttonStyle(.plain).accessibilityLabel("\(model.apps.count) apps allowed. Show them.")
+                .contentShape(.rect)
             }
+            .buttonStyle(.plain).accessibilityLabel("\(model.apps.count) apps allowed. Show them.")
         }
     }
 
@@ -93,22 +93,33 @@ struct HomePage: View {
     }
 }
 
-struct AccessCard<Detail: View>: View {
+struct AccessCard<Extra: View>: View {
     let symbol: String, title: String
     @Binding var on: Bool
-    @ViewBuilder let detail: Detail
+    var compact = false
+    let detail: String
+    var detailColor: Color = .secondary
+    @ViewBuilder let extra: Extra
 
     var body: some View {
-        HStack(spacing: 14) {
-            Disc(symbol: symbol, color: on ? .accentColor : .secondary, size: 46)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 17, weight: .bold))
-                detail.font(.system(size: 13)).foregroundStyle(.secondary).frame(height: 24)
-            }
-            Spacer(minLength: 0)
-            Toggle(title, isOn: $on.animation(.snappy)).labelsHidden().toggleStyle(.switch)
+        let toggle = Toggle(title, isOn: $on.animation(.snappy)).labelsHidden().toggleStyle(.switch)
+        let disc = Disc(symbol: symbol, color: on ? .accentColor : .secondary, size: compact ? 44 : 50)
+        let words = VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.system(size: compact ? 16 : 19, weight: .bold))
+            Text(detail).font(.system(size: compact ? 13 : 14)).foregroundStyle(detailColor)
         }
-        .padding(.horizontal, 18).frame(height: 98)
+        SwiftUI.Group {
+            if compact {
+                HStack(spacing: 14) { disc; words; Spacer(minLength: 0); toggle }.padding(.horizontal, 18).frame(height: 82)
+            } else {
+                VStack(spacing: 0) {
+                    HStack(alignment: .top) { disc; Spacer(); toggle.controlSize(.large) }
+                    Spacer(minLength: 0)
+                    HStack(alignment: .bottom) { words; Spacer(minLength: 4); extra }
+                }
+                .padding(20).frame(height: 168)
+            }
+        }
         .card()
     }
 }

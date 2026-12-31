@@ -15,6 +15,7 @@ struct RootView: View {
                 }
             }
         }
+        .animation(.smooth(duration: 0.28), value: model.place)
         .frame(width: MainWindow.size.width).frame(maxHeight: .infinity)
     }
 }
@@ -46,8 +47,11 @@ final class MainWindow: NSWindowController, NSToolbarDelegate {
 
     func arrange() {
         guard let window else { return }
-        if model.firstStart { window.toolbar = nil; return }
-        if window.toolbar == nil {
+        if model.firstStart {
+            // An empty one keeps the same corners and the same place for the window buttons.
+            window.toolbar = NSToolbar(identifier: "first"); window.toolbarStyle = .unified; window.setContentSize(Self.size); return
+        }
+        if window.toolbar?.identifier != "main" {
             let toolbar = NSToolbar(identifier: "main")
             toolbar.delegate = self
             toolbar.displayMode = .iconOnly
@@ -88,7 +92,7 @@ struct MenuHeader: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12).padding(.vertical, 5).frame(width: 268)
+        .padding(.leading, 21).padding(.trailing, 12).padding(.vertical, 5).frame(width: 290)
     }
 }
 

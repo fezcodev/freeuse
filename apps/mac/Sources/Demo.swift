@@ -57,7 +57,7 @@ enum Demo {
         model.picking = false; model.dropping = nil; model.hovered = nil; model.search = ""
         model.apps = ["com.apple.Notes", "com.apple.iCal", "com.apple.Maps", "com.apple.reminders", "com.apple.Music", "com.apple.freeform"].compactMap(AppItem.init(id:))
         model.openApps = ["com.apple.finder", "com.apple.Safari", "com.apple.Notes"].compactMap(AppItem.init(id:))
-        model.otherApps = ["com.apple.calculator", "com.apple.iCal", "com.apple.iBooksX", "com.apple.Photos", "com.apple.TextEdit"].compactMap(AppItem.init(id:))
+        model.otherApps = ["com.apple.iCal", "com.apple.Photos", "com.apple.TextEdit"].compactMap(AppItem.init(id:))
         model.blockedApps = ["com.apple.mail", "com.apple.Passwords", "com.apple.Terminal"].compactMap(AppItem.init(id:))
     }
 
@@ -82,6 +82,7 @@ enum Demo {
                 model.picking = false
                 await pause(0.3)
             }
+            await film(dark)
             home.window?.orderOut(nil)
             await menus(dark)
             await guide(dark)
@@ -126,12 +127,29 @@ enum Demo {
         ("welcome-done", { model.firstStart = true }),
     ]
 
+    /// Ten seconds of the window in use, for the movement that pictures can't show.
+    static func film(_ dark: Bool) async {
+        reset(); home.arrange()
+        await pause(0.5)
+        let rect = around(home.window!)
+        let steps: Task<Void, Never> = Task {
+            await pause(3)
+            model.pauseFor(minutes: 0.15); await pause(3)
+            model.resume(); await pause(1.6)
+            model.place = .apps; await pause(1.2)
+            withAnimation(.snappy) { model.hovered = "com.apple.Maps" }; await pause(0.9)
+            if let app = model.apps.first(where: { $0.id == "com.apple.Maps" }) { model.remove(app) }
+        }
+        await ask("film-\(dark ? "dark" : "light")", rect)
+        await pause(4); await steps.value
+    }
+
     static func menus(_ dark: Bool) async {
         for (name, setup) in [("menu", {}), ("menu-paused", { model.pause = .until(Date().addingTimeInterval(41 * 60), length: 3600) }), ("menu-missing", { model.granted = [] })] as [(String, () -> Void)] {
             reset(); setup(); status.refresh()
             await pause(0.4)
             guard let button = status.item.button, let w = button.window else { continue }
-            let rect = CGRect(x: w.frame.midX - 190, y: 0, width: 380, height: 470)
+            let rect = CGRect(x: w.frame.midX - 50, y: 0, width: 380, height: 450)
             let menu = status.item.menu!
             // The open menu blocks this function, so a second thread asks for the picture and closes it.
             let target = out
@@ -151,7 +169,7 @@ enum Demo {
     static func panel(_ view: some View, radius: CGFloat) -> NSPanel {
         let host = NSHostingView(rootView: view)
         host.frame.size = host.fittingSize
-        let panel = NSPanel(contentRect: host.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = KeyPanel(contentRect: host.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.level = .floating
         panel.contentView = host
         return panel
@@ -160,7 +178,7 @@ enum Demo {
     static func guide(_ dark: Bool) async {
         reset()
         NSWorkspace.shared.open(Permission.accessibility.settings)
-        await pause(dark ? 3 : 8)
+        await pause(dark ? 4 : 14)
         guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.systempreferences" }),
               let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, 0) as? [[String: Any]] else { return }
         let frames = list.compactMap { info -> CGRect? in
@@ -171,7 +189,8 @@ enum Demo {
         let panel = panel(GuidePanel(permission: .accessibility), radius: 24)
         let top = NSScreen.screens[0].frame.maxY
         let x = bounds.minX + 230 + (bounds.width - 230 - panel.frame.width) / 2
-        panel.setFrameOrigin(NSPoint(x: x, y: top - bounds.maxY - panel.frame.height + 40))
+        // Right under the list, where the panel of today finds it through Accessibility.
+        panel.setFrameOrigin(NSPoint(x: x, y: top - bounds.minY - bounds.height * 0.825 - panel.frame.height - 12))
         panel.orderFrontRegardless()
         await pause(1)
         await ask("guide-\(dark ? "dark" : "light")", bounds.insetBy(dx: -44, dy: -44).union(CGRect(x: x, y: bounds.maxY, width: 100, height: panel.frame.height + 10)))
@@ -180,19 +199,20 @@ enum Demo {
     }
 
     static func compact(_ dark: Bool) async {
+        NSApp.activate(ignoringOtherApps: true)
         for (name, setup, more) in [("b-menu", {}, false), ("b-paused", { model.pause = .until(Date().addingTimeInterval(41 * 60), length: 3600) }, false)] as [(String, () -> Void, Bool)] {
             reset(); setup(); status.refresh()
             let p = panel(CompactPanel(model: model, more: more).modifier(PanelGlass(radius: 26)), radius: 26)
             guard let w = status.item.button?.window else { return }
             let top = NSScreen.screens[0].frame.maxY
             p.setFrameOrigin(NSPoint(x: w.frame.midX - p.frame.width / 2, y: w.frame.minY - p.frame.height - 6))
-            p.orderFrontRegardless()
+            p.orderFrontRegardless(); p.makeKey()
             await pause(0.8)
             await ask("\(name)-\(dark ? "dark" : "light")", CGRect(x: p.frame.minX - 40, y: 0, width: p.frame.width + 80, height: top - p.frame.minY + 40))
             p.orderOut(nil)
         }
         reset()
-        let host = NSHostingView(rootView: CompactPanel(model: model, window: true, more: true).padding(.top, 26).background { Wash() })
+        let host = NSHostingView(rootView: CompactPanel(model: model, window: true, more: true).padding(.top, 34).ignoresSafeArea().background { Wash() })
         host.frame.size = host.fittingSize
         let window = NSWindow(contentRect: host.frame, styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.titleVisibility = .hidden; window.titlebarAppearsTransparent = true
@@ -202,3 +222,5 @@ enum Demo {
         window.orderOut(nil)
     }
 }
+
+final class KeyPanel: NSPanel { override var canBecomeKey: Bool { true } }

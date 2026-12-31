@@ -44,3 +44,4 @@ cp -R "$APP" "$W/Changed.app"; C=$W/Changed.app/Contents/Helpers/FreeUse.app
 plutil -replace CFBundleVersion -string 9 "$C/Contents/Info.plist"; codesign --force --sign - "$C"; codesign --force --sign - "$W/Changed.app"
 ask "6 engine itself rebuilt" "$C"
 rm -rf "$W/Changed.app" "$W/gone"
+sudo sqlite3 "$DB" "delete from access where client='$ID'"; sudo killall tccd

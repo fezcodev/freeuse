@@ -62,16 +62,18 @@ enum Brand {
             c.setLineCap(.round); c.setLineJoin(.round)
             c.addPath(arc(in: art)); c.setStrokeColor(NSColor.white.withAlphaComponent(0.72).cgColor); c.setLineWidth(art.width * 12 / 256); c.strokePath()
             c.setShadow(offset: CGSize(width: 0, height: -size * 0.012), blur: size * 0.035, color: NSColor(red: 0.1, green: 0.2, blue: 0.5, alpha: 0.35).cgColor)
-            c.addPath(pointer(in: art)); c.setFillColor(NSColor.white.cgColor); c.setStrokeColor(NSColor.white.cgColor); c.setLineWidth(art.width * 6 / 256)
+            c.beginTransparencyLayer(auxiliaryInfo: nil)
+            c.addPath(pointer(in: art)); c.setFillColor(NSColor.white.cgColor); c.setStrokeColor(NSColor.white.cgColor); c.setLineWidth(art.width * 9 / 256)
             c.drawPath(using: .fillStroke)
+            c.endTransparencyLayer()
             c.restoreGState()
             return true
         }
     }
 
-    enum Glyph { case ready, working, paused, attention }
+    enum Glyph { case ready, paused, attention }
 
-    /// Menu bar image: a template, so macOS colours it for any wallpaper.
+    /// Menu bar image: a template, so macOS colours it for any wallpaper. The pointer stays, what is beside it tells the state.
     static func glyph(_ kind: Glyph, size: CGFloat = 18) -> NSImage {
         let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { full in
             guard let c = NSGraphicsContext.current?.cgContext else { return false }
@@ -80,21 +82,18 @@ enum Brand {
             let scale = 15 * u / 116
             let art = CGRect(x: 1.5 * u - 74 * scale, y: full.maxY - 1.2 * u - 256 * scale + 76 * scale, width: 256 * scale, height: 256 * scale)
             c.setFillColor(.black); c.setStrokeColor(.black); c.setLineCap(.round); c.setLineJoin(.round)
-            c.addPath(arc(in: art)); c.setLineWidth(1.6 * u); c.strokePath()
-            c.addPath(pointer(in: art)); c.setLineWidth(1.0 * u); c.drawPath(using: .fillStroke)
-            if kind != .ready {
-                let r: CGFloat = kind == .working ? 2.6 : 3.9
-                let badge = CGRect(x: full.minX + 0.4 * u, y: full.minY + 0.4 * u, width: r * 2 * u, height: r * 2 * u)
-                c.setBlendMode(.clear); c.fillEllipse(in: badge.insetBy(dx: -1.3 * u, dy: -1.3 * u))
-                c.setBlendMode(.normal); c.fillEllipse(in: badge)
-                c.setBlendMode(.clear)
-                if kind == .paused {
-                    for x in [-1.9, 0.6] { c.fill(CGRect(x: badge.midX + x * u, y: badge.midY - 1.9 * u, width: 1.3 * u, height: 3.8 * u)) }
-                } else if kind == .attention {
-                    c.fill(CGRect(x: badge.midX - 0.65 * u, y: badge.midY - 0.5 * u, width: 1.3 * u, height: 3.1 * u))
-                    c.fill(CGRect(x: badge.midX - 0.65 * u, y: badge.midY - 2.5 * u, width: 1.3 * u, height: 1.3 * u))
-                }
+            switch kind {
+            case .ready:
+                c.addPath(arc(in: art)); c.setLineWidth(1.6 * u); c.strokePath()
+                c.setBlendMode(.clear); c.addPath(pointer(in: art)); c.setLineWidth(3.4 * u); c.drawPath(using: .fillStroke); c.setBlendMode(.normal)
+            case .paused:
+                for x in [1.6, 4.9] { c.addPath(CGPath(roundedRect: CGRect(x: x * u, y: 5 * u, width: 2.1 * u, height: 8.6 * u), cornerWidth: 0.9 * u, cornerHeight: 0.9 * u, transform: nil)) }
+                c.fillPath()
+            case .attention:
+                c.addPath(CGPath(roundedRect: CGRect(x: 3.2 * u, y: 8 * u, width: 2.3 * u, height: 6.6 * u), cornerWidth: 1 * u, cornerHeight: 1 * u, transform: nil))
+                c.addEllipse(in: CGRect(x: 3.1 * u, y: 4 * u, width: 2.5 * u, height: 2.5 * u)); c.fillPath()
             }
+            c.addPath(pointer(in: art)); c.setLineWidth(1.1 * u); c.drawPath(using: .fillStroke)
             return true
         }
         image.isTemplate = true

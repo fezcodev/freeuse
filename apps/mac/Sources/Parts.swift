@@ -10,12 +10,11 @@ struct Wash: View {
             let dark = scheme == .dark
             ZStack {
                 Brand.base
-                Ellipse().fill(Brand.sky.opacity(dark ? 0.34 : 0.24)).frame(width: g.size.width * 0.85, height: 360)
+                Ellipse().fill((muted ? Color.gray : Brand.sky).opacity(muted ? 0.16 : dark ? 0.34 : 0.24)).frame(width: g.size.width * 0.85, height: 360)
                     .blur(radius: 100).position(x: g.size.width * 0.18, y: 10)
-                Ellipse().fill(Brand.pink.opacity(dark ? 0.24 : 0.34)).frame(width: g.size.width * 0.75, height: 340)
+                Ellipse().fill((muted ? Color.gray : Brand.pink).opacity(muted ? 0.12 : dark ? 0.24 : 0.34)).frame(width: g.size.width * 0.75, height: 340)
                     .blur(radius: 110).position(x: g.size.width * 0.88, y: 40)
             }
-            .saturation(muted ? 0.12 : 1)
             .animation(.smooth(duration: 0.8), value: muted)
         }
         .ignoresSafeArea()
@@ -142,6 +141,7 @@ struct Emblem: View {
             case .forever: ring(1)
             case .off:
                 if model.working > 0 && model.serverUp && !model.needsPermission {
+                    Circle().stroke(Color.primary.opacity(0.08), lineWidth: 3.5)
                     Circle().trim(from: 0, to: 0.42)
                         .stroke(AngularGradient(colors: [Brand.sky.opacity(0), Brand.sky, Brand.pink], center: .center, startAngle: .zero, endAngle: .degrees(152)), style: .init(lineWidth: 3.5, lineCap: .round))
                         .rotationEffect(.degrees(turn - 60))

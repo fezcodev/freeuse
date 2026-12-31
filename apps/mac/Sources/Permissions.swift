@@ -56,11 +56,11 @@ struct WelcomePage: View {
             if done {
                 Button("Choose Apps") { model.firstStart = false; model.place = .apps }.buttonStyle(PillStyle(height: 44))
             } else {
-                Button("Only use the browser") { model.appsOn = false; model.firstStart = false }
-                    .buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                Button("Only Use the Browser") { model.appsOn = false; model.firstStart = false }
+                    .buttonStyle(SegmentStyle()).frame(height: 40).padding(.horizontal, 4).glass()
             }
         }
-        .padding(.horizontal, 56).padding(.top, 18).padding(.bottom, 34)
+        .padding(.horizontal, 56).padding(.top, 8).padding(.bottom, 32)
     }
 }
 

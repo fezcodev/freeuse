@@ -58,8 +58,7 @@ struct AppsPage: View {
             Text("macOS then asks for your fingerprint or password.").font(.system(size: 14)).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial, in: .rect(cornerRadius: 26, style: .continuous))
-        .background(Color.accentColor.opacity(0.10), in: .rect(cornerRadius: 26, style: .continuous))
+        .background { ZStack { Brand.base; Color.accentColor.opacity(0.09) }.clipShape(.rect(cornerRadius: 26, style: .continuous)) }
         .overlay { Dashes(radius: 26, color: .accentColor) }
         .padding(16).padding(.top, -4)
         .transition(.opacity)
@@ -144,7 +143,9 @@ struct AppPicker: View {
             }
             .controlSize(.large).padding(14)
         }
+        .scrollIndicators(.never)
         .frame(width: 440, height: 500)
+        .background(Brand.base)
     }
 
     @ViewBuilder private func group(_ title: String, _ apps: [AppItem], locked: Bool = false) -> some View {

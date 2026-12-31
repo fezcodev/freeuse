@@ -15,10 +15,10 @@ defaults write com.apple.dock autohide -bool true; killall Dock; sleep 2
 open -n "$A" --args "$OUT"
 set +x
 for _ in $(seq 1500); do
-  for r in "$OUT"/*.req; do [ -e "$r" ] || continue; b=${r%.req}; screencapture -x -R"$(cat "$r")" "$b.part.png" && mv "$b.part.png" "$b.png"; rm -f "$r"; done
+  for r in "$OUT"/*.req; do [ -e "$r" ] || continue; b=${r%.req}; case $b in *film*) R=$(cat "$r"); rm "$r"; screencapture -x -v -V 11 -R"$R" "$b.mov"; touch "$b.png"; continue;; esac; screencapture -x -R"$(cat "$r")" "$b.part.png" && mv "$b.part.png" "$b.png"; rm -f "$r"; done
   [ -e "$OUT/finished" ] && break
   pgrep -xq FreeUse || { echo "app is gone"; ls -t ~/Library/Logs/DiagnosticReports | head; cat $(ls -t ~/Library/Logs/DiagnosticReports/FreeUse* | head -1) | head -80; break; }
   sleep 0.1
 done
-screencapture -x "$OUT/desktop.png"; rm -f "$OUT"/*.tiff "$OUT"/*.req; ls -la "$OUT"; sips -g pixelWidth "$OUT/home-light.png"
+bash .github/tmp-app/list.sh "$A" "$OUT"; rm -f "$OUT"/*.tiff "$OUT"/*.req; ls -la "$OUT"; sips -g pixelWidth "$OUT/home-light.png"
 kill %1; true
