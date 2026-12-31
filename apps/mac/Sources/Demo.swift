@@ -6,7 +6,7 @@ import SwiftUI
 enum Demo {
     static var out = URL(fileURLWithPath: "/tmp")
     static let model = Model()
-    static var main: MainWindow!
+    static var home: MainWindow!
     static var status: StatusMenu!
     static var extra: NSWindow?
 
@@ -63,30 +63,30 @@ enum Demo {
 
     static func run(only: String?) async {
         reset()
-        main = MainWindow(model: model)
+        home = MainWindow(model: model)
         status = StatusMenu(model: model)
         status.front = AppItem(id: "com.apple.Photos")
-        main.showWindow(nil)
+        home.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
-        main.window?.makeKeyAndOrderFront(nil)
+        home.window?.makeKeyAndOrderFront(nil)
         await pause(1)
         for dark in [false, true] {
             NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             theme(dark)
             for (name, setup) in states {
-                reset(); setup(); main.arrange()
-                main.window?.center()
-                NSApp.activate(ignoringOtherApps: true); main.window?.makeKeyAndOrderFront(nil)
+                reset(); setup(); home.arrange()
+                home.window?.center()
+                NSApp.activate(ignoringOtherApps: true); home.window?.makeKeyAndOrderFront(nil)
                 await pause(name == "picker" ? 1.6 : 1.1)
-                await ask("\(name)-\(dark ? "dark" : "light")", around(main.window!))
+                await ask("\(name)-\(dark ? "dark" : "light")", around(home.window!))
                 model.picking = false
                 await pause(0.3)
             }
-            main.window?.orderOut(nil)
+            home.window?.orderOut(nil)
             await menus(dark)
             await guide(dark)
             await compact(dark)
-            main.window?.makeKeyAndOrderFront(nil)
+            home.window?.makeKeyAndOrderFront(nil)
         }
         try? "ok".write(to: out.appendingPathComponent("finished"), atomically: true, encoding: .utf8)
         NSApp.terminate(nil)
