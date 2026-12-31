@@ -10,12 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, part: 'on' }
-          - { os: ubuntu-24.04, part: 'off' }
-          - { os: ubuntu-24.04, part: real }
-          - { os: ubuntu-24.04, part: rest }
-          - { os: macos-26, part: 'on' }
-          - { os: macos-26, part: 'off' }
+          - { os: ubuntu-24.04, part: merged }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     steps:
@@ -27,7 +22,7 @@ jobs:
         with: { go-version: '1.26.x', cache: false }
       - name: Build main, this branch, and this branch with a pause of 10 s
         run: |
-          git worktree add ../base a6cb352d5083e47d5aa7e7ad4b4fb7c7065dbf80
+          git worktree add ../base e4a42e1
           mkdir ../fix ../short; cp -R . ../fix/; cp -R . ../short/
           perl -pi -e 's/FOCUS_IDLE_MS = 5 \* 60_000/FOCUS_IDLE_MS = 10_000/' ../short/engines/browser/apps/chrome-extension/background.js
           grep -H 'FOCUS_IDLE_MS =' ../*/engines/browser/apps/chrome-extension/background.js
@@ -52,29 +47,7 @@ jobs:
           "$c" --version
           curl -fsSL -o ../clip.mp4 https://raw.githubusercontent.com/mdn/learning-area/main/html/multimedia-and-embedding/video-and-audio-content/rabbit320.mp4
           { echo "CHROME=$c"; echo "W=$(cd .. && pwd -P)"; echo "REPO=$(cd ../base && pwd -P)"; echo "CLIP=$(cd .. && pwd -P)/clip.mp4"; echo CI=1; } >> "$GITHUB_ENV"
-      - name: Setting on
-        if: matrix.part == 'on'
-        run: node bench-tmp/idle.mjs $W/base $W/short 5 on 60 https://www.cnn.com anim quiet
-      - name: Setting off, after one mouse move
-        if: matrix.part == 'off'
-        run: node bench-tmp/idle.mjs $W/base $W/short 5 off 60 https://www.cnn.com anim quiet
-      - name: What pages do
-        if: always() && ((matrix.part == 'on' && runner.os == 'macOS') || matrix.part == 'rest')
+      - name: With main merged
         run: |
-          for s in on off; do node bench-tmp/behave.mjs $W/base before $s 90; node bench-tmp/behave.mjs $W/short after $s 90; done
-      - name: Bad conditions
-        if: always() && ((matrix.part == 'off' && runner.os == 'macOS') || matrix.part == 'rest')
-        run: node bench-tmp/bad.mjs $W/short 45
-      - name: Neighbours on 2 cores
-        if: always() && matrix.part == 'rest'
-        run: taskset -c 0,1 node bench-tmp/neighbours.mjs $W/base $W/short 3
-      - name: The real pause of 5 minutes
-        if: always() && (matrix.part == 'real' || (matrix.part == 'on' && runner.os == 'macOS'))
-        run: |
-          node bench-tmp/idle.mjs $W/base $W/fix 2 on 345 https://www.cnn.com
-          [ "$RUNNER_OS" = macOS ] || node bench-tmp/idle.mjs $W/base $W/fix 2 off 345 https://www.cnn.com
-      - name: Left alone for 15 minutes, real pause
-        if: always() && matrix.part == 'real'
-        run: |
-          node bench-tmp/behave.mjs $W/base before on 900
-          node bench-tmp/behave.mjs $W/fix after on 900
+          node bench-tmp/bad.mjs $W/short 45
+          for s in on off; do node bench-tmp/idle.mjs $W/base $W/short 3 $s 60 https://www.cnn.com; done

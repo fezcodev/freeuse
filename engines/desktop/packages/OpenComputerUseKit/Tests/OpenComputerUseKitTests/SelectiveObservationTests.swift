@@ -118,8 +118,8 @@ final class SelectiveObservationTests: XCTestCase {
         let running = try XCTUnwrap(NSWorkspace.shared.runningApplications.first)
         let app = RunningAppDescriptor(name: "Tests", bundleIdentifier: running.bundleIdentifier,
                                        pid: running.processIdentifier, runningApplication: running)
-        // The engine refuses to read this app, so a read-back shows up as an error.
-        let query = "com.apple.Terminal"
+        // The engine refuses this app before it looks for it, so a read-back always shows up as this error.
+        let query = "com.1password.1password"
         let state = FixtureAppState(windowTitle: "test", windowBounds: .init(rect: .zero), focusedIdentifier: nil, elements: [])
         service.rememberSnapshot(SnapshotBuilder.buildFixtureSnapshot(app: app, state: state), for: query)
         let dispatcher = ComputerUseToolDispatcher(service: service)
@@ -128,7 +128,9 @@ final class SelectiveObservationTests: XCTestCase {
         XCTAssertEqual(skipped.primaryText, "ok")
         XCTAssertEqual(skipped.content.count, 1)
         for arguments: [String: Any] in [["app": query, "key": "a"], ["app": query, "key": "a", "read_back": true]] {
-            XCTAssertThrowsError(try dispatcher.callTool(name: "press_key", arguments: arguments))
+            XCTAssertThrowsError(try dispatcher.callTool(name: "press_key", arguments: arguments)) {
+                XCTAssertEqual($0.localizedDescription, AppSafetyPolicy.permissionDenied(bundleIdentifier: query).localizedDescription)
+            }
         }
     }
 

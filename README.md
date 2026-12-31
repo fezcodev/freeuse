@@ -61,9 +61,10 @@ For HTTP, `serve --config FILE` requires a separate trusted configuration contai
 
 FreeUse packages the [upstream engines](UPSTREAM.md) and passes their tools through the bridge. The browser extension, native host and socket directory have separate FreeUse identities so the package can coexist with Open Browser Use.
 
-- **Browser:** Start with `name_session` and `user_tabs`. Use `open_tab` or `claim_tab`, inspect the page with `page_info`, and use `cdp` or `run_action_plan` for interaction. Finish with `finalize_tabs`.
+- **Browser:** Start with `name_session` and `user_tabs`. Use `open_tab` or `claim_tab`, inspect the page with `page_info`, and use `cdp` or `run_action_plan` for interaction. Finish with `finalize_tabs`. The browser accepts at most 1 MiB per request, counted as JSON. A larger one fails with an error, so send the data in parts.
   - **Idle tabs:** FreeUse keeps a background tab visible to its page while an agent uses it: from the first mouse or key command on, or with `autoFocusEmulation: true` from `open_tab` and `claim_tab` on. After about 5 minutes without a call on that tab, also when the agent is gone, the page counts as hidden again. Its timers slow down, and animations and muted videos stop. Downloads, sound and form entries stay. The next call makes the page visible again first; some sites then load their data again. To keep a page working while no calls come, the agent sends `Emulation.setFocusEmulationEnabled` with `enabled: true` through `cdp` itself. That tab then stays awake until `close_tab` or `finalize_tabs`, even if the agent dies.
 - **Mac apps:** Build with `npm run build` (macOS 14+, Swift 6.2). For an app-only config use `node bin/freeuse.mjs setup --config ~/.config/freeuse/apps.json --desktop-only --allow com.apple.calculator`. For a combined config omit `--desktop-only` and repeat the same allowlist on both setup runs. Grant permissions manually to the intended host only. Upstream desktop actions can change focus or move the pointer. For a series of keys, pass `read_back: false` to `press_key`: each call then returns only `ok`, without tree or screenshot. Check the result with `get_app_state` after the last key.
+- **Several tabs at once:** Calls to `navigate`, `wait_load`, `page_info` and `cdp` that name different tabs with `tab_id` run side by side, up to 6 per session. Navigations to one site are limited to 3 at once, and to one URL to 1. Calls on one tab keep their order. The timeouts of parallel `wait_load` calls run one after another, so a page that never loads can take about a minute to fail. Every other call runs alone, including `cdp` methods that reach beyond the tab, such as `Target.*` or cookies.
 
 ## Trust boundaries
 
@@ -80,6 +81,8 @@ npm run test:native  # Go tests and Linux Python 3 tests
 npm run test:smoke   # after build: MCP discovery, pause and mock native messaging
 npm pack             # rebuild a single development tarball for this OS and CPU
 ```
+
+On GitHub, `main` gets the full checks on Linux and macOS. A pull request always gets the Linux ones. Its Mac job is skipped only if all its files are documentation, the browser extension, or the Linux or Windows desktop engine. If the rest is only Go or Node code, the Mac job leaves out the Swift build and tests. The lists are in [`checks.yml`](.github/workflows/checks.yml); a file that is on neither gets the full run.
 
 The [distribution guide](distribution/README.md) covers offline staging of a portable npm CLI and platform-specific binaries, plus separate opt-in Developer ID signing and verification. Staging does not publish anything.
 

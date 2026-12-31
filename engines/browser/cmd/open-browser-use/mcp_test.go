@@ -6,7 +6,10 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -277,4 +280,204 @@ func decodeMCPResponses(t *testing.T, payload []byte) []map[string]any {
 		responses = append(responses, response)
 	}
 	return responses
+}
+
+// fakeBrowser listens on the returned socket and answers with reply. A nil answer drops the connection.
+func fakeBrowser(t *testing.T, reply func(method string, tabID int, params map[string]any) any) string {
+	t.Helper()
+	socketDir, err := os.MkdirTemp("/tmp", "obu-mcp-par-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(socketDir) })
+	listener, err := net.Listen("unix", filepath.Join(socketDir, "browser.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				var request map[string]any
+				if wire.ReadJSON(conn, &request) != nil {
+					return
+				}
+				method, _ := request["method"].(string)
+				params, _ := request["params"].(map[string]any)
+				target, _ := params["target"].(map[string]any)
+				tabID, _ := numberAsInt(target["tabId"])
+				if cdpMethod, ok := params["method"].(string); ok {
+					method = cdpMethod
+				}
+				if result := reply(method, tabID, params); result != nil {
+					_ = wire.WriteJSON(conn, map[string]any{"jsonrpc": "2.0", "id": request["id"], "result": result})
+				}
+			}()
+		}
+	}()
+	return listener.Addr().String()
+}
+
+// serveMCPCalls runs calls against a fakeBrowser. It returns the text of each answer and the order of the answers.
+func serveMCPCalls(t *testing.T, timeout time.Duration, reply func(method string, tabID int, params map[string]any) any, calls ...string) (map[string]string, []string) {
+	t.Helper()
+	var output bytes.Buffer
+	server := newMCPServer(socketOptions{socketPath: fakeBrowser(t, reply), timeout: timeout})
+	if err := server.serve(strings.NewReader(strings.Join(calls, "\n")), &output); err != nil {
+		t.Fatal(err)
+	}
+	texts, order := map[string]string{}, []string{}
+	for _, response := range decodeMCPResponses(t, output.Bytes()) {
+		id, _ := response["id"].(string)
+		result, _ := response["result"].(map[string]any)
+		content, _ := result["content"].([]any)
+		texts[id], _ = content[0].(map[string]any)["text"].(string)
+		order = append(order, id)
+	}
+	return texts, order
+}
+
+func mcpCall(id string, tool string, arguments string, parallel bool) string {
+	meta := ""
+	if parallel {
+		meta = `,"_meta":{"` + mcpParallelKey + `":true}`
+	}
+	return `{"jsonrpc":"2.0","id":"` + id + `","method":"tools/call","params":{"name":"` + tool + `","arguments":` + arguments + meta + `}}`
+}
+
+func TestMCPParallelCallsOverlapAndKeepCurrentTab(t *testing.T) {
+	secondTab := make(chan struct{})
+	var mu sync.Mutex
+	var evaluated []int
+	texts, order := serveMCPCalls(t, 5*time.Second, func(method string, tabID int, _ map[string]any) any {
+		switch method {
+		case "createTab":
+			return map[string]any{"id": 55}
+		case "Runtime.evaluate":
+			if tabID == 1 {
+				<-secondTab // answers only once the other tab was reached
+			}
+			mu.Lock()
+			evaluated = append(evaluated, tabID)
+			mu.Unlock()
+			if tabID == 2 {
+				close(secondTab)
+			}
+		}
+		return map[string]any{"tab": tabID}
+	},
+		mcpCall("open", "open_tab", `{}`, false),
+		mcpCall("one", "cdp", `{"tab_id":1,"method":"Runtime.evaluate"}`, true),
+		mcpCall("two", "cdp", `{"tab_id":2,"method":"Runtime.evaluate"}`, true),
+		mcpCall("current", "cdp", `{"method":"Runtime.evaluate"}`, false),
+	)
+	if want := []int{2, 1, 55}; !slices.Equal(evaluated, want) {
+		t.Fatalf("expected tabs %v in this order, got %v", want, evaluated)
+	}
+	if order[0] != "open" || order[3] != "current" {
+		t.Fatalf("expected unmarked calls to run alone, got %v", order)
+	}
+	for id, tab := range map[string]string{"one": `"tab":1}`, "two": `"tab":2}`, "current": `"tab":55}`} {
+		if !strings.Contains(texts[id], tab) {
+			t.Fatalf("expected %s to get its own answer, got %q", id, texts[id])
+		}
+	}
+}
+
+func TestMCPRunsOtherCallsOneAtATime(t *testing.T) {
+	var running, most atomic.Int32
+	_, order := serveMCPCalls(t, 5*time.Second, func(string, int, map[string]any) any {
+		most.Store(max(most.Load(), running.Add(1)))
+		time.Sleep(5 * time.Millisecond)
+		running.Add(-1)
+		return map[string]any{"id": 7}
+	},
+		mcpCall("a", "cdp", `{"tab_id":1,"method":"Runtime.evaluate"}`, false),
+		mcpCall("b", "cdp", `{"tab_id":2,"method":"Runtime.evaluate"}`, false),
+		mcpCall("c", "open_tab", `{}`, true), // changes the current tab, so the mark does not count
+		mcpCall("d", "tabs", `{}`, true),
+	)
+	if most.Load() != 1 || !slices.Equal(order, []string{"a", "b", "c", "d"}) {
+		t.Fatalf("expected one call at a time in order, got %d at once and %v", most.Load(), order)
+	}
+}
+
+func TestMCPParallelWaitsShareTheirTimeouts(t *testing.T) {
+	const timeout = time.Second
+	start := time.Now()
+	var lone atomic.Int64
+	// Tab 1 never loads, tab 2 needs longer than one timeout, and tab 3 is ready at once.
+	texts, order := serveMCPCalls(t, timeout, func(_ string, tabID int, _ map[string]any) any {
+		state := "loading"
+		if tabID == 3 || (tabID == 2 && time.Since(start) > timeout*3/2) {
+			state = "complete"
+		}
+		if tabID == 4 {
+			lone.CompareAndSwap(0, int64(time.Since(start)))
+		}
+		return map[string]any{"result": map[string]any{"value": state}}
+	},
+		mcpCall("stuck", "wait_load", `{"tab_id":1}`, true),
+		mcpCall("slow", "wait_load", `{"tab_id":2}`, true),
+		mcpCall("ready", "wait_load", `{"tab_id":3}`, true),
+		mcpCall("lone", "wait_load", `{"tab_id":4}`, false),
+	)
+	if order[0] != "ready" || !strings.Contains(texts["ready"], "complete") {
+		t.Fatalf("expected the ready tab to answer first, got %v %v", order, texts)
+	}
+	if !strings.Contains(texts["slow"], "complete") || !strings.Contains(texts["stuck"], "timed out waiting for load in tab 1") {
+		t.Fatalf("expected only the stuck tab to time out, got %v", texts)
+	}
+	took := time.Since(start) - time.Duration(lone.Load())
+	if !strings.Contains(texts["lone"], "timed out waiting for load in tab 4") || took < timeout || took > timeout*19/10 {
+		t.Fatalf("expected a lone wait to end after one timeout, got %q after %v", texts["lone"], took)
+	}
+}
+
+func TestWaitLoadGivesUpWhenOthersKeepTheTimeout(t *testing.T) {
+	const timeout = 200 * time.Millisecond
+	runner := newActionRunner(socketOptions{timeout: timeout, socketPath: fakeBrowser(t, func(string, int, map[string]any) any {
+		return map[string]any{"result": map[string]any{"value": "loading"}}
+	})})
+	runner.loadTimeout.Lock() // as if other waits always took the next turn
+	start := time.Now()
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := runner.runWaitLoadAction([]string{"--tab-id", "1"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "timed out waiting for load in tab 1") || time.Since(start) < 6*timeout {
+			t.Fatalf("expected a timeout after six turns, got %v after %v", err, time.Since(start))
+		}
+	case <-time.After(20 * timeout):
+		t.Fatal("expected the wait to give up")
+	}
+}
+
+func TestMCPLostBrowserFailsEveryParallelCall(t *testing.T) {
+	var calls []string
+	for _, id := range []string{"1", "2", "3", "4"} {
+		calls = append(calls, mcpCall(id, "page_info", `{"tab_id":`+id+`}`, true))
+	}
+	texts, _ := serveMCPCalls(t, 5*time.Second, func(method string, _ int, _ map[string]any) any {
+		if method == "attach" {
+			return map[string]any{}
+		}
+		return nil
+	}, append(calls, mcpCall("next", "tabs", `{}`, false))...)
+	if len(texts) != 5 {
+		t.Fatalf("expected an answer to every call, got %v", texts)
+	}
+	for id, text := range texts {
+		if !strings.Contains(text, "EOF") {
+			t.Fatalf("expected call %s to report the lost browser, got %q", id, text)
+		}
+	}
 }

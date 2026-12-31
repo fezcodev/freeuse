@@ -9,12 +9,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { gunzipSync } from "node:zlib";
 import { configPath, migrateConfig, normalizeConfig, parseArgs } from "../src/config.mjs";
 import { remoteCommand } from "../src/connect.mjs";
 import { extensionCheck, ocuLockedUse, ocuPermissions } from "../src/engines/install.mjs";
 import { McpChild } from "../src/engines/mcp-child.mjs";
 import { obuChild, ocuChild } from "../src/engines/native.mjs";
-import { handle, oldestIdle, readBody } from "../src/server.mjs";
+import { handle, oldestIdle, readBody, wantsGzip } from "../src/server.mjs";
 import { launchdReload, plist, stableNode, unit, versionedNode } from "../src/service.mjs";
 import { uninstall, uninstallFiles } from "../src/setup.mjs";
 import { Session, parseAppLine } from "../src/session.mjs";
@@ -557,6 +558,12 @@ console.log(JSON.stringify(out));
   assert(oldestIdle(new Map([["a", sess(1, 1)], ["b", sess(2, 2)]])) === undefined, "eviction finds nothing when every session is mid-call");
   assert(oldestIdle(new Map([["a", sess(1, 0, 1)], ["b", sess(2, 0, 0)]])) === "b", "eviction skips a session with an HTTP request in flight");
 
+  const from = (acceptEncoding, extra = {}, remoteAddress = "100.64.0.2") => ({ headers: { "accept-encoding": acceptEncoding, ...extra }, socket: { remoteAddress, localAddress: "100.64.0.1" } });
+  assert(["gzip", "gzip, deflate", "br, GZIP;q=0.5"].every((a) => wantsGzip(from(a), 20_000)), "large results are compressed for remote clients that accept gzip");
+  assert([undefined, "", "br", "identity", "gzip;q=0", "gzip; q=0.0, br"].every((a) => !wantsGzip(from(a), 20_000)) && !wantsGzip(from("gzip"), 5000), "no gzip for clients that do not accept it, or for small results");
+  const here = "100.64.0.1";
+  assert(!wantsGzip(from("gzip", {}, here), 20_000) && wantsGzip(from("gzip", {}, here), 20_000, true) && wantsGzip(from("gzip", { "x-forwarded-for": "100.64.0.9" }, here), 20_000), "no gzip for clients on this machine, except through a tunnel or proxy");
+
   // Through the real HTTP server: oversized POSTs get 413, and eviction returns 503 while sessions
   // are mid-initialize or mid-call.
   const dir = mkdtempSync(join(tmpdir(), "cub-http-"));
@@ -576,7 +583,8 @@ const wait = (flag, go, fn) => {
 createInterface({ input: process.stdin }).on("line", (l) => {
   const m = JSON.parse(l);
   if (m.method === "initialize") return wait(dir + "/init-started", dir + "/init-go", () => out({ jsonrpc: "2.0", id: m.id, result: { serverInfo: { name: "fake-obu", version: "1.0" }, capabilities: { tools: {} } } }));
-  if (m.method === "tools/list") return out({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "slow", inputSchema: { type: "object" } }] } });
+  if (m.method === "tools/list") return out({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "slow", inputSchema: { type: "object" } }, { name: "big", inputSchema: { type: "object" } }] } });
+  if (m.params?.name === "big") return out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "héllo 👋 ".repeat(200000) }], isError: false } });
   if (m.method === "tools/call") return wait(dir + "/call-started", dir + "/call-go", () => out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "done" }], isError: false } }));
 });
 `);
@@ -590,7 +598,10 @@ createInterface({ input: process.stdin }).on("line", (l) => {
       const q = httpRequest({ host: "127.0.0.1", port, path: "/mcp", method: "POST", headers: { Authorization: `Bearer ${"t".repeat(40)}`, "Content-Type": "application/json", ...extra } }, (res) => {
         const chunks = [];
         res.on("data", (c) => chunks.push(c));
-        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
+        res.on("end", () => {
+          const raw = Buffer.concat(chunks);
+          resolve({ status: res.statusCode, headers: res.headers, size: raw.length, body: (res.headers["content-encoding"] === "gzip" ? gunzipSync(raw) : raw).toString("utf8") });
+        });
       });
       q.on("error", (e) => resolve({ status: e.code, headers: {}, body: "" }));
       q.end(bytes);
@@ -632,6 +643,17 @@ createInterface({ input: process.stdin }).on("line", (l) => {
     writeFileSync(join(dir, "call-go"), "1");
     const callRes = await slowCall;
     assert(busyCall.status === 503 && busyCall.json?.id === 4 && callRes.status === 200 && text(callRes.json?.result) === "done", "HTTP initialize returns 503 while every session is mid-call, and the call finishes intact");
+    const bigCall = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "big", arguments: {} } }));
+    const viaProxy = { "Mcp-Session-Id": sid1, "X-Forwarded-For": "100.64.0.9", "Accept-Encoding": "gzip" };
+    const plain = await send(bigCall, { "Mcp-Session-Id": sid1 });
+    const small = await send(bigCall, viaProxy);
+    assert(small.headers["content-encoding"] === "gzip" && !plain.headers["content-encoding"] && small.body === plain.body && small.size * 20 < plain.size, "a compressed result is the same result, smaller");
+    await new Promise((resolve) => {
+      const q = httpRequest({ host: "127.0.0.1", port, path: "/mcp", method: "POST", headers: { Authorization: bearer, ...viaProxy } }, (res) => { res.once("data", () => res.destroy()); res.on("close", resolve); });
+      q.on("error", resolve);
+      q.end(bigCall);
+    });
+    assert((await rpc({ id: 8, method: "ping" }, sid1)).status === 200, "a client that hangs up during a compressed result does not stop the server");
     assert(same((await health(bearer)).activity, { sessions: 1, calls: 0, recent: true }), "short calls stay visible without counting as in flight");
     const r2 = await rpc({ id: 5, method: "initialize", params: { protocolVersion: "2025-06-18" } });
     const oldPing = await rpc({ id: 6, method: "ping" }, sid1);

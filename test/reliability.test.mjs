@@ -101,6 +101,7 @@ test('MCP instructions adapt to backgroundOnly, autoFocusEmulation, and desktop 
     assert.match(ins, /close_tab/);
     assert.match(ins, /timeout_ms up to 20000/);
     assert.match(ins, /animates the on-page cursor automatically/);
+    assert.match(ins, /Only these four tools run side by side/);
   } finally {
     await session.close();
   }
