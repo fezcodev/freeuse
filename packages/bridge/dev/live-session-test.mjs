@@ -35,13 +35,18 @@ async function fixture(t) {
 
 test("queued app work is reauthorized at dispatch, including after name resolution", async (t) => {
   const { s, source, calls, apps } = await fixture(t);
-  // Hold the actual McpChild queue until after the allowlist changes.
+  // An earlier call holds the actual McpChild queue until after the allowlist changes.
   let release;
-  apps[0].queue = new Promise((resolve) => { release = resolve; });
+  const answer = apps[0].request;
+  apps[0].request = () => new Promise((resolve) => { release = resolve; });
+  const earlier = s.callTool("click", { app });
+  await new Promise(setImmediate);
+  apps[0].request = answer;
   const pending = s.callTool("click", { app });
   await new Promise(setImmediate);
   source.apps.allow = [other];
-  release();
+  release(textResult("ok"));
+  assert.equal(text(await earlier), "ok");
   assert.match(text(await pending), /no longer allowed/);
   assert.deepEqual(calls, []);
   assert.match(text(await s.callTool("click", { app: "One" })), /not allowed/);

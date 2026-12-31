@@ -63,6 +63,7 @@ FreeUse packages the [upstream engines](UPSTREAM.md) and passes their tools thro
 
 - **Browser:** Start with `name_session` and `user_tabs`. Use `open_tab` or `claim_tab`, inspect the page with `page_info`, and use `cdp` or `run_action_plan` for interaction. Finish with `finalize_tabs`. The browser accepts at most 1 MiB per request, counted as JSON. A larger one fails with an error, so send the data in parts.
 - **Mac apps:** Build with `npm run build` (macOS 14+, Swift 6.2). For an app-only config use `node bin/freeuse.mjs setup --config ~/.config/freeuse/apps.json --desktop-only --allow com.apple.calculator`. For a combined config omit `--desktop-only` and repeat the same allowlist on both setup runs. Grant permissions manually to the intended host only. Upstream desktop actions can change focus or move the pointer. For a series of keys, pass `read_back: false` to `press_key`: each call then returns only `ok`, without tree or screenshot. Check the result with `get_app_state` after the last key.
+- **Several tabs at once:** Calls to `navigate`, `wait_load`, `page_info` and `cdp` that name different tabs with `tab_id` run side by side, up to 6 per session. Navigations to one site are limited to 3 at once, and to one URL to 1. Calls on one tab keep their order. The timeouts of parallel `wait_load` calls run one after another, so a page that never loads can take about a minute to fail. Every other call runs alone, including `cdp` methods that reach beyond the tab, such as `Target.*` or cookies.
 
 ## Trust boundaries
 

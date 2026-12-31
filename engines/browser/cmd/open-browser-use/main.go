@@ -20,6 +20,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ifuryst/open-browser-use/internal/host"
@@ -1801,6 +1803,9 @@ type actionRunner struct {
 	sessionID    string
 	turnID       string
 	currentTabID int
+	loadTimeout  sync.Mutex   // held by the one wait-load whose timeout is running
+	loadWaits    atomic.Int32 // wait-loads in progress
+	loadExtended atomic.Bool  // these wait-loads had their one longer timeout
 }
 
 type actionRunOutput struct {
@@ -2007,31 +2012,53 @@ func (runner *actionRunner) runWaitLoadAction(args []string) (map[string]any, in
 	if err := runner.attach(tabID); err != nil {
 		return nil, 0, err
 	}
-	if _, _, err := runner.invoke("executeCdp", map[string]any{
-		"target":        map[string]any{"tabId": tabID},
-		"method":        "Page.enable",
-		"commandParams": map[string]any{},
-	}); err != nil {
-		return nil, 0, err
-	}
-	deadline := time.Now().Add(runner.options.timeout)
+	// Tabs that load together share the link and the CPU. So the timeouts of parallel waits run one
+	// after another, while each wait still returns as soon as its own tab is ready. The first
+	// timeout to end while others still load runs a second time.
+	runner.loadWaits.Add(1)
+	defer func() {
+		if runner.loadWaits.Add(-1) == 0 {
+			runner.loadExtended.Store(false)
+		}
+	}()
+	var deadline time.Time
+	giveUp := time.Now().Add(6 * runner.options.timeout) // turns are not in order, so one wait could lose again and again
+	enabled := false
 	for {
+		if deadline.IsZero() && runner.loadTimeout.TryLock() {
+			defer runner.loadTimeout.Unlock()
+			deadline = time.Now().Add(runner.options.timeout)
+		}
+		method, commandParams := "Page.enable", map[string]any{}
+		if enabled {
+			method, commandParams = "Runtime.evaluate", map[string]any{"expression": "document.readyState", "returnByValue": true}
+		}
 		response, _, err := runner.invoke("executeCdp", map[string]any{
-			"target": map[string]any{"tabId": tabID},
-			"method": "Runtime.evaluate",
-			"commandParams": map[string]any{
-				"expression":    "document.readyState",
-				"returnByValue": true,
-			},
+			"target":        map[string]any{"tabId": tabID},
+			"method":        method,
+			"commandParams": commandParams,
 		})
-		if err != nil {
+		late := !deadline.IsZero() && time.Now().After(deadline)
+		if late && runner.loadWaits.Load() > 1 && runner.loadExtended.CompareAndSwap(false, true) {
+			late = false
+			deadline = time.Now().Add(runner.options.timeout)
+		}
+		late = late || time.Now().After(giveUp)
+		if err != nil && (late || !errors.Is(err, os.ErrDeadlineExceeded)) {
 			return nil, 0, err
+		}
+		if !enabled && err == nil {
+			enabled = true
+			if !deadline.IsZero() {
+				deadline = time.Now().Add(runner.options.timeout)
+			}
+			continue
 		}
 		readyState := runtimeEvaluateString(response)
 		if readyState == "complete" || (state == "domcontentloaded" && readyState == "interactive") {
 			return map[string]any{"result": map[string]any{"readyState": readyState}}, tabID, nil
 		}
-		if time.Now().After(deadline) {
+		if late {
 			return nil, 0, fmt.Errorf("timed out waiting for %s in tab %d", state, tabID)
 		}
 		time.Sleep(100 * time.Millisecond)

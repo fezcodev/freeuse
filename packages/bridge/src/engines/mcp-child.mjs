@@ -2,14 +2,21 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { NAME, VERSION, childEnv, log } from "../common.mjs";
 
+// Tells the browser engine that this call may overlap others; it runs any other call alone.
+export const PARALLEL = "dev.fezco.freeuse/parallel";
+export const MAX_PARALLEL = 6;
+
 // An engine's own MCP server over stdio (`ocu mcp`, `obu mcp`), started on demand. The bridge
-// forwards its tools as they are; this only speaks the protocol and keeps one call in flight.
+// forwards its tools as they are; this only speaks the protocol and decides which calls may overlap.
+// keysFor(name, args) names what a call uses, such as its tab, and how many calls may use that at
+// once: { "tab 12": 1 }. Without it, or when it returns null, a call runs alone.
 export class McpChild {
-  constructor({ name, command, args = [], env = {}, label = "", missing, startTimeoutMs }) {
-    Object.assign(this, { name, command, args, env, label, missing, startTimeoutMs });
+  constructor({ name, command, args = [], env = {}, label = "", missing, startTimeoutMs, keysFor }) {
+    Object.assign(this, { name, command, args, env, label, missing, startTimeoutMs, keysFor });
     this.pending = new Map();
     this.nextId = 1;
-    this.queue = Promise.resolve();
+    this.waiting = []; // calls not sent yet, in order of arrival
+    this.running = new Set();
     this.dead = false;
     this.tools = [];
     this.instructions = "";
@@ -79,16 +86,45 @@ export class McpChild {
     this.send({ jsonrpc: "2.0", method, params });
   }
 
-  // tools/call, one at a time.
+  // tools/call. Calls start in order of arrival, but one does not wait for earlier ones it shares no full key with.
   call(name, args, timeoutMs = 120_000) {
-    const run = () => {
-      // An operation can wait in this queue while the user revokes access.
+    const keys = this.keysFor?.(name, args) ?? null;
+    const run = async () => {
+      // An operation can wait here while the user revokes access.
       this.beforeCall?.(name, args);
-      return this.request("tools/call", { name, arguments: args }, timeoutMs);
+      return this.request("tools/call", { name, arguments: args, ...(keys ? { _meta: { [PARALLEL]: true } } : {}) }, timeoutMs);
     };
-    const p = this.queue.then(run, run);
-    this.queue = p.catch(() => {});
-    return p;
+    return new Promise((resolve, reject) => {
+      this.waiting.push({ keys, run, resolve, reject });
+      this.startCalls();
+    });
+  }
+
+  startCalls() {
+    if ([...this.running].some((c) => !c.keys)) return;
+    const users = new Map(); // key -> calls before this one that use it, running or waiting
+    const use = (c) => { for (const k in c.keys) users.set(k, (users.get(k) ?? 0) + 1); };
+    this.running.forEach(use);
+    const start = [];
+    for (const c of this.waiting) {
+      if (this.running.size + start.length >= MAX_PARALLEL) break;
+      if (!c.keys) {
+        // It waits for everything before it, and everything after it waits for it.
+        if (!this.running.size && c === this.waiting[0]) start.push(c);
+        break;
+      }
+      if (Object.entries(c.keys).every(([k, limit]) => (users.get(k) ?? 0) < limit)) start.push(c);
+      use(c);
+    }
+    if (!start.length) return;
+    this.waiting = this.waiting.filter((c) => !start.includes(c));
+    for (const c of start) this.running.add(c);
+    for (const c of start) {
+      c.run().then(c.resolve, c.reject).finally(() => {
+        this.running.delete(c);
+        this.startCalls();
+      });
+    }
   }
 
   async close() {

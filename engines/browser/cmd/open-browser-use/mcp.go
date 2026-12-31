@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ifuryst/open-browser-use/internal/host"
@@ -16,6 +17,9 @@ import (
 )
 
 const mcpProtocolVersion = "2025-06-18"
+
+// The FreeUse bridge sets this _meta key on calls that may overlap. The bridge keeps their order within a tab.
+const mcpParallelKey = "dev.fezco.freeuse/parallel"
 
 type mcpServer struct {
 	options     socketOptions
@@ -84,12 +88,11 @@ func (server *mcpServer) serve(reader io.Reader, writer io.Writer) error {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
 	encoder := json.NewEncoder(writer)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
+	var writing sync.Mutex
+	answer := func(line string) error {
 		responses := server.handleLine([]byte(line))
+		writing.Lock()
+		defer writing.Unlock()
 		for _, response := range responses {
 			if response == nil {
 				continue
@@ -98,8 +101,49 @@ func (server *mcpServer) serve(reader io.Reader, writer io.Writer) error {
 				return err
 			}
 		}
+		return nil
+	}
+	// Parallel calls only read the runner. Everything that changes it, such as the current tab, runs alone.
+	var running sync.WaitGroup
+	defer running.Wait()
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		if server.runner != nil && isParallelCall(line) {
+			running.Add(1)
+			go func() {
+				defer running.Done()
+				_ = answer(line)
+			}()
+			continue
+		}
+		running.Wait()
+		if err := answer(line); err != nil {
+			return err
+		}
 	}
 	return scanner.Err()
+}
+
+// isParallelCall accepts only tools that leave the current tab alone, whatever the caller marks.
+func isParallelCall(line string) bool {
+	var request struct {
+		Method string `json:"method"`
+		Params struct {
+			Name string         `json:"name"`
+			Meta map[string]any `json:"_meta"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(line), &request) != nil || request.Method != "tools/call" || request.Params.Meta[mcpParallelKey] != true {
+		return false
+	}
+	switch request.Params.Name {
+	case "navigate", "wait_load", "page_info", "cdp":
+		return true
+	}
+	return false
 }
 
 func (server *mcpServer) handleLine(payload []byte) []map[string]any {
