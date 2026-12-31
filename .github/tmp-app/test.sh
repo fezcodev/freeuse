@@ -5,6 +5,7 @@ swiftc -O -o "$W/drive" .github/tmp-app/drive.swift 2>&1 | grep error
 make desktop > "$W/engine.txt" 2>&1 & ENGINE=$!
 make browser 2>&1 | tail -2
 make app 2>&1 | grep -E "error|\*\*\*" -A3
+otool -l .build/app/FreeUse.app/Contents/MacOS/FreeUse | grep -A5 LC_BUILD_VERSION
 swift test --package-path apps/mac 2>&1 | grep -E "error|Executed" | sort -u
 D() { "$W/drive" "$@"; }
 APP=com.fezcodev.freeuse
@@ -27,4 +28,13 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.fezco.freeuse.test.p
 echo "== before it is set up"; ditto .build/app/FreeUse.app "$W/FreeUse.app"; open "$W/FreeUse.app"; shot not-set-up 4; D press $APP "Copy"; pbpaste; echo; pkill -f "$W/FreeUse.app"; sleep 1; defaults delete $APP 2>/dev/null
 echo "== install"; node bin/freeuse.mjs app --config "$CFG"; ls -la /Applications/FreeUse.app/Contents ~/Library/Application\ Support/FreeUse
 open /Applications/FreeUse.app; shot welcome 5; D front; D tree $APP | cut -c1-200
-echo "== guide"; D press $APP "Allow Control apps"; sleep 3; D windows $APP; shot guide-start 0; shot guide 6; D windows com.apple.systempreferences; D windows $APP; D tree com.apple.systempreferences | cut -c1-170 | tail -45
+PW=Test1234; sudo dscl . -passwd /Users/runner $PW; echo "password set: $?"
+tcc() { sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access where client like '%freeuse%'"; }
+dialog() { for i in com.apple.SecurityAgent com.apple.LocalAuthentication.UIAgent com.apple.coreservices.uiagent com.apple.UserNotificationCenter com.apple.accessibility.universalAccessAuthWarn; do D windows $i 2>/dev/null | grep -q layer && { echo "dialog of $i"; D tree $i | cut -c1-200 | head -40; }; done; }
+sign_in() { sleep 2; shot "$1-password" 0; dialog; D type "$PW"; sleep 0.5; D key 36; sleep 3; }
+tile() { D windows $APP | awk '/layer 3/{print $3+260, $4+68}'; }
+echo "== guide"; tcc; D press $APP "Allow Control apps"; sleep 7; tcc; shot guide-1 0
+set -- $(tile); echo "tile at $*"; D drag $1 $2 900 560 "$OUT/guide-1-drag.png"; sleep 1; shot guide-1-dropped 0; D front; sign_in guide-1; shot guide-1-after 1; tcc; D windows $APP; D front
+echo "== second"; sleep 3; tcc; shot guide-2 0; set -- $(tile); echo "tile at $*"; D drag $1 $2 900 500 "$OUT/guide-2-drag.png"; sleep 1; shot guide-2-dropped 0; sign_in guide-2; shot guide-2-after 2; tcc; D windows $APP; D front; dialog
+D tree $APP | cut -c1-160
+.build/FreeUse.app/Contents/MacOS/open-computer-use doctor --json
