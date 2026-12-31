@@ -1,6 +1,6 @@
 # FreeUse distribution rehearsal
 
-These scripts consume **already built** `.build/open-browser-use` and `.build/open-computer-use`. Run from a trusted Git checkout with Node 20.6+ and npm. Use a clean checkout of the same revision and root `package.json` version on every target. The scripts do not build, install, register the extension, start services, notarize, or publish.
+These scripts consume **already built** `.build/open-browser-use` and `.build/open-computer-use` (on macOS the app folder `.build/FreeUse.app` with that executable inside). Run from a trusted Git checkout with Node 20.6+ and npm. Use a clean checkout of the same revision and root `package.json` version on every target. The scripts do not build, install, register the extension, start services, notarize, or publish.
 
 ## Stage locally
 
@@ -15,7 +15,7 @@ The output directory must be new. `--build-dir DIR` selects a directory containi
 
 The output contains two inspectable directories and their `.tgz` files from `npm pack --offline --ignore-scripts`:
 
-- `freeuse-<os>-<cpu>`: both executables under `.build/`, notices and a manifest restricted by npm `os` and `cpu`.
+- `freeuse-<os>-<cpu>`: both engines under `.build/`, notices and a manifest restricted by npm `os` and `cpu`.
 - `freeuse`: one portable CLI with exact-version optional dependencies for `darwin` and `linux` on `arm64` and `x64`. It ships the tracked working-tree files in `bin/`, `cli/`, `packages/bridge/src/` and `engines/browser/apps/chrome-extension/` (excluding fixtures and test modules), the bridge manifest, resolver, example, README and notices. Add new runtime files to Git before staging. Neither generated root manifest inherits development scripts.
 
 The CLI imports `binary(name)` from `distribution/engines.mjs`. Source and local development packs use only their own `.build/`. With `freeuseNative: true` in the staged manifest, the resolver looks up the platform package relative to the front end, checks its name and version, and returns the executable path. Missing optional packages are an error when an engine is requested; there is no download, PATH lookup or local-build fallback.
@@ -35,7 +35,7 @@ node distribution/sign-macos.mjs verify "$work/signed" "$team"
 node distribution/stage.mjs "$work/release" --build-dir "$work/signed" --team-id "$team"
 ```
 
-Signing works on fresh copies, not the original builds. It invokes `/usr/bin/codesign` with hardened runtime, per-engine identifiers and a secure timestamp. **Signing uses the Mac's signing key and contacts Apple's timestamp service.** No identity discovery or key import is performed. `verify` only checks signatures. Signing and macOS staging both run strict verification against the expected identifier, Apple Developer ID Application certificate chain and team. This is not notarization, Gatekeeper assessment or a test of macOS permissions.
+Signing works on fresh copies, not the original builds. It invokes `/usr/bin/codesign` with hardened runtime, per-engine identifiers and a secure timestamp; the desktop engine is signed as the whole app folder. **Signing uses the Mac's signing key and contacts Apple's timestamp service.** No identity discovery or key import is performed. `verify` only checks signatures. Signing and macOS staging both run strict verification against the expected identifier, Apple Developer ID Application certificate chain and team. This is not notarization, Gatekeeper assessment or a test of macOS permissions.
 
 ## Offline tests
 

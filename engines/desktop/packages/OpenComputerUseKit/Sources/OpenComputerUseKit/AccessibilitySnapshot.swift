@@ -628,14 +628,23 @@ private struct WindowCapture {
     /// partially off-screen or spans displays: the hardware path only yields the
     /// on-screen part, which would silently shift every screenshot coordinate.
     private static func captureImage(windowID: CGWindowID, bounds: CGRect, config: ImageCaptureConfig) -> CGImage? {
-        WindowCaptureGeometry.capture(
+        var timedOut = false
+        return WindowCaptureGeometry.capture(
             bounds: bounds, displayBounds: WindowCaptureGeometry.activeDisplayBounds(),
             hardware: {
                 guard !LockedUseActionScope.requiresScreenCaptureKit else { return nil }
-                return TimingLog.measure("snapshot.capture_hw") { SkyLightSPI.shared.hardwareCaptureWindow(windowID) }
+                return TimingLog.measure("snapshot.capture_hw") {
+                    guard let image = runWithTimeLimit(config.captureTimeout, { SkyLightSPI.shared.hardwareCaptureWindow(windowID) }) else {
+                        timedOut = true
+                        return nil
+                    }
+                    return image
+                }
             },
             fullWindow: {
-                TimingLog.measure("snapshot.capture_sck") {
+                // Both paths go through the same macOS service: when it hangs, a second try only doubles the wait.
+                guard !timedOut else { return nil }
+                return TimingLog.measure("snapshot.capture_sck") {
                     captureImageWithScreenCaptureKit(windowID: windowID, bounds: bounds, config: config)
                 }
             }
@@ -673,7 +682,7 @@ private struct WindowCapture {
     }
 
     func screenshotResult() -> ScreenshotEncodingResult {
-        guard let image else { return ScreenshotEncodingResult(data: nil, note: nil) }
+        guard let image else { return ScreenshotEncodingResult(data: nil, note: "Screenshot omitted: macOS did not deliver a picture of this window") }
         return encodeScreenshot(for: image, config: imageConfig)
     }
 
@@ -803,6 +812,19 @@ private func resizedCGImage(_ image: CGImage, scale: CGFloat) -> CGImage? {
 
 private final class AsyncResultBox<T>: @unchecked Sendable {
     var result: Result<T, Error>?
+}
+
+/// `body`'s result, or nil when it takes longer than `limit`. It can't be stopped, so it then ends by itself in the
+/// background: the hardware capture waits up to 30 s for macOS's capture service.
+func runWithTimeLimit<T>(_ limit: TimeInterval, _ body: @escaping @Sendable () -> T) -> T? {
+    let done = DispatchSemaphore(value: 0)
+    let box = AsyncResultBox<T>()
+    DispatchQueue.global(qos: .userInitiated).async {
+        box.result = .success(body())
+        done.signal()
+    }
+    guard done.wait(timeout: .now() + limit) == .success else { return nil }
+    return try? box.result?.get()
 }
 
 enum BlockingAsyncBridge {

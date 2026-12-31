@@ -3,7 +3,8 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
 import { hostPath } from '../cli/setup.mjs';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { artifact, binary } from '../distribution/engines.mjs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -81,6 +82,26 @@ test('generated host manifest connects to an isolated FreeUse relay with a mock 
 });
 
 test('Linux desktop binary speaks MCP without GUI access', { skip: process.platform !== 'linux' }, async (t) => {
-  const desktop = await start(t, join(root, '.build/open-computer-use'), ['mcp']);
+  const desktop = await start(t, binary('open-computer-use'), ['mcp']);
   assert.ok(desktop.tools.some(tool => tool.name === 'get_app_state'));
+});
+
+// Opens a TextEdit window and needs the Accessibility and Screen Recording permissions, which GitHub's runners have.
+test('several macOS sessions can take screenshots', {
+  timeout: 60000, skip: process.platform !== 'darwin' || !process.env.CI || !existsSync(join(root, '.build', artifact('open-computer-use'))),
+}, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'freeuse-'));
+  const file = join(dir, 'screenshot.txt');
+  writeFileSync(file, 'hello');
+  execFileSync('open', ['-g', '-a', 'TextEdit', file]);
+  t.after(() => {
+    execFileSync('pkill', ['-x', 'TextEdit']);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await new Promise(resolve => setTimeout(resolve, 5000));
+  const [a, b] = await Promise.all([1, 2].map(() => start(t, binary('open-computer-use'), ['mcp'])));
+  for (const session of [a, b, a]) {
+    const { content } = await session.call('get_app_state', { app: 'com.apple.TextEdit' });
+    assert.ok(content.some(part => part.type === 'image'), content.map(part => part.text).join('\n'));
+  }
 });

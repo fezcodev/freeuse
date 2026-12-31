@@ -21,6 +21,13 @@ final class WindowCaptureGeometryTests: XCTestCase {
         XCTAssertTrue(result === hardware)
     }
 
+    func testCaptureThatHangsGivesUpAtTheLimit() {
+        let start = Date()
+        XCTAssertNil(runWithTimeLimit(0.05) { Thread.sleep(forTimeInterval: 2) })
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1)
+        XCTAssertEqual(runWithTimeLimit(5) { 7 }, 7)
+    }
+
     func testOffscreenSpanningAndUnknownDisplaysUseFullWindow() {
         let full = image()
         let other = CGRect(x: 1000, y: 0, width: 1000, height: 800)

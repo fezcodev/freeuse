@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { binary, engines } from './engines.mjs';
+import { binary, engines, executable } from './engines.mjs';
 import { copyBuild, signingArgs } from './native.mjs';
 
 function scratch(t) {
@@ -23,7 +23,11 @@ function fakeBuild(dir) {
     header.write('7f454c460201', 'hex');
     header.writeUInt16LE(process.arch === 'x64' ? 62 : 183, 18);
   }
-  for (const name of engines) writeFileSync(join(dir, name), header, { mode: 0o755 });
+  for (const name of engines) {
+    const path = join(dir, executable(name));
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, header, { mode: 0o755 });
+  }
 }
 
 test('development resolver uses only .build, never PATH', async t => {
@@ -37,7 +41,7 @@ test('development resolver uses only .build, never PATH', async t => {
   const build = join(dir, '.build');
   mkdirSync(build);
   fakeBuild(build);
-  for (const name of engines) assert.equal(dev.binary(name), join(build, name));
+  for (const name of engines) assert.equal(dev.binary(name), join(build, executable(name)));
 });
 
 test('rejects unknown engines, missing execute permission, and a mislabeled build before copying', t => {
@@ -45,13 +49,16 @@ test('rejects unknown engines, missing execute permission, and a mislabeled buil
   const dir = scratch(t);
   const dest = join(dir, 'out');
   fakeBuild(dir);
-  const path = join(dir, engines[1]);
+  const path = join(dir, executable(engines[1]));
   chmodSync(path, 0o644);
   assert.throws(() => copyBuild(dir, dest), /executable/);
   chmodSync(path, 0o755);
   writeFileSync(path, Buffer.alloc(20));
   assert.throws(() => copyBuild(dir, dest), /Expected a .* binary/);
   assert.equal(existsSync(dest), false);
+  fakeBuild(dir);
+  copyBuild(dir, dest);
+  for (const name of engines) accessSync(join(dest, executable(name)), constants.X_OK);
 });
 
 test('Developer ID plan binds the team and engine, and verify alone never signs', () => {
