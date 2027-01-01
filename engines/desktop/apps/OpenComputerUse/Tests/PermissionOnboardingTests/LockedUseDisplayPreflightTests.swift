@@ -15,7 +15,7 @@ final class LockedUseDisplayPreflightTests: XCTestCase {
         var clock: TimeInterval = 0
         let preflight = LockedUseDisplayPreflight(
             activeDisplayCount: { reads += 1; return counts.removeFirst() },
-            externalDisplayActive: { false },
+            externalDisplayConnected: { false },
             declareUserActivity: { _ in wakes += 1 },
             sleep: { _ in clock += clockStep },
             now: { clock },
@@ -52,7 +52,7 @@ final class LockedUseDisplayPreflightTests: XCTestCase {
         var wokeAt: TimeInterval?
         let preflight = LockedUseDisplayPreflight(
             activeDisplayCount: { wokeAt == nil ? 0 : 1 },
-            externalDisplayActive: { external },
+            externalDisplayConnected: { external },
             inputDevices: { present(clock - (wokeAt ?? 0)) },
             declareUserActivity: { _ in wokeAt = clock },
             sleep: { clock += $0 }, now: { clock })
@@ -120,7 +120,7 @@ final class LockedUseDisplayPreflightTests: XCTestCase {
         var releasedIDs: [IOPMAssertionID] = []
         let preflight = LockedUseDisplayPreflight(
             activeDisplayCount: { reads += 1; return reads == 3 ? 1 : 0 },
-            externalDisplayActive: { false },
+            externalDisplayConnected: { false },
             declareUserActivity: { id in suppliedIDs.append(id); id += 10 },
             releaseUserActivity: { releasedIDs.append($0) },
             sleep: { _ in }, now: { 0 })
@@ -218,10 +218,26 @@ final class LockedUseDisplayPreflightTests: XCTestCase {
             connectForAcquisition: { _ in
                 XCTAssertEqual(releases, 0)
                 throw Failure.connection
-            })
+            }, currentSession: { .init(state: .locked, userID: 501, auditSessionID: 42) })
         XCTAssertThrowsError(try client.acquire(session: .init(state: .locked, userID: 501, auditSessionID: 42)))
         XCTAssertEqual(releases, 1, "failure must release before the client connection is destroyed")
         withExtendedLifetime(client) {}
+    }
+
+    func testALoginDuringPreflightNeedsNoTurn() throws {
+        var releases = 0
+        var session = LockedUseSession(state: .locked, userID: 501, auditSessionID: 42)
+        let client = LockedUseConnection(clientSocket: -1,
+            prepareDisplay: {
+                session = .init(state: .unlocked, userID: 501, auditSessionID: 42)
+                return LockedUseDisplayHold(releaseAssertion: { releases += 1 })
+            }, connectForAcquisition: { _ in
+                XCTFail("a turn that starts on an open screen locks it again")
+                throw ComputerUseError.stateUnavailable("unexpected connection")
+            }, currentSession: { session })
+        XCTAssertNoThrow(try client.acquire(session: session))
+        XCTAssertEqual(releases, 1)
+        XCTAssertEqual(try client.perform { "done" }, "done")
     }
 
     func testDisconnectDuringPreflightReleasesHoldWithoutContactingBroker() {

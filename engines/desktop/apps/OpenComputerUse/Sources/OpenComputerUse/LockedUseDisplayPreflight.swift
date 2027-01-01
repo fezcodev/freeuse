@@ -37,10 +37,11 @@ struct LockedUseDisplayPreflight {
         guard CGGetActiveDisplayList(0, nil, &count) == .success else { return 0 }
         return Int(count)
     }
-    var externalDisplayActive: () -> Bool = {
+    /// Also counts one that still sleeps: a laptop's own display can wake first.
+    var externalDisplayConnected: () -> Bool = {
         var displays = [CGDirectDisplayID](repeating: 0, count: 16)
         var count: UInt32 = 0
-        guard CGGetActiveDisplayList(UInt32(displays.count), &displays, &count) == .success else { return false }
+        guard CGGetOnlineDisplayList(UInt32(displays.count), &displays, &count) == .success else { return false }
         return displays.prefix(Int(count)).contains { CGDisplayIsBuiltin($0) == 0 }
     }
     /// The HID devices that are present, read from the registry. Needs no permission and opens nothing.
@@ -83,7 +84,7 @@ struct LockedUseDisplayPreflight {
             sleep(Self.pollInterval)
             if activeDisplayCount() > 0 {
                 logger.notice("displayWakeSucceeded attempts=\(attempts, privacy: .public)")
-                if externalDisplayActive() { settleInputDevices() }
+                if externalDisplayConnected() { settleInputDevices() }
                 return "woke"
             }
         }
