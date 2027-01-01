@@ -15,6 +15,7 @@ final class LockedUseDisplayPreflightTests: XCTestCase {
         var clock: TimeInterval = 0
         let preflight = LockedUseDisplayPreflight(
             activeDisplayCount: { reads += 1; return counts.removeFirst() },
+            externalDisplayActive: { false },
             declareUserActivity: { _ in wakes += 1 },
             sleep: { _ in clock += clockStep },
             now: { clock },
@@ -43,6 +44,36 @@ final class LockedUseDisplayPreflightTests: XCTestCase {
                                                   clockStep: LockedUseDisplayPreflight.pollInterval)
         XCTAssertEqual(preflight.wakeForAcquisition(), "wakeTimedOut")
         XCTAssertEqual(wakes(), attempts, "wake declarations must be bounded by the timeout")
+    }
+
+    /// How long after the wake the turn starts, with devices that `present` lists for a time since the wake.
+    private func startAfterWake(external: Bool = true, present: @escaping (TimeInterval) -> Set<UInt64>) -> TimeInterval {
+        var clock: TimeInterval = 0
+        var wokeAt: TimeInterval?
+        let preflight = LockedUseDisplayPreflight(
+            activeDisplayCount: { wokeAt == nil ? 0 : 1 },
+            externalDisplayActive: { external },
+            inputDevices: { present(clock - (wokeAt ?? 0)) },
+            declareUserActivity: { _ in wokeAt = clock },
+            sleep: { clock += $0 }, now: { clock })
+        XCTAssertEqual(preflight.wakeForAcquisition(), "woke")
+        return clock - (wokeAt ?? 0)
+    }
+
+    func testTurnStartsOnlyAfterTheUSBDevicesOfAWokenDisplayAreBack() {
+        // The times that a user of Open Computer Use measured: gone after 2 s, back 0.85 s later.
+        let started = startAfterWake { (2..<2.85).contains($0) ? [1] : [1, $0 < 2 ? 2 : 3] }
+        XCTAssertGreaterThanOrEqual(started, 2.85)
+        XCTAssertLessThan(started, 5)
+    }
+
+    func testDevicesThatNeverSettleDelayTheTurnByABoundedTime() {
+        let started = startAfterWake { [UInt64($0 * 4)] }
+        XCTAssertLessThanOrEqual(started, LockedUseDisplayPreflight.settleTimeout + 2 * LockedUseDisplayPreflight.pollInterval)
+    }
+
+    func testBuiltInDisplayNeedsNoWaitForUSBDevices() {
+        XCTAssertEqual(startAfterWake(external: false) { _ in [1] }, LockedUseDisplayPreflight.pollInterval)
     }
 
     func testReleaseWaitEndsWhenGuardsReportReleased() {
@@ -89,6 +120,7 @@ final class LockedUseDisplayPreflightTests: XCTestCase {
         var releasedIDs: [IOPMAssertionID] = []
         let preflight = LockedUseDisplayPreflight(
             activeDisplayCount: { reads += 1; return reads == 3 ? 1 : 0 },
+            externalDisplayActive: { false },
             declareUserActivity: { id in suppliedIDs.append(id); id += 10 },
             releaseUserActivity: { releasedIDs.append($0) },
             sleep: { _ in }, now: { 0 })
