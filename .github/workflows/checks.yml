@@ -85,7 +85,7 @@ jobs:
         run: |
           make desktop & build=$!
           swift test --package-path engines/desktop --scratch-path "$RUNNER_TEMP/swift-tests" \
-            --filter 'VirtualDisplayConfigTests|SelectiveObservationTests|WebAreaWaitTests|WindowCaptureGeometryTests|LockedUse|GuardianInputTests' || tests=$?
+            --filter 'VirtualDisplayConfigTests|SelectiveObservationTests|WebAreaWaitTests|WindowCaptureGeometryTests|WindowDisplayNoteTests|TargetedQuerySafetyTests|Scroll|LockedUse|GuardianInputTests' || tests=$?
           wait "$build"
           exit "${tests:-0}"
       - name: The FreeUse app

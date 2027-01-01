@@ -134,7 +134,7 @@ enum InputSimulation {
     }
 
     /// Builds the CGEvent sequence for a scroll.
-    /// In `.line` mode, emits a single discrete scroll-wheel event.
+    /// In `.line` mode, emits a discrete scroll-wheel event for each page, up to ten.
     /// In `.continuous` mode, emits a phased trackpad-like gesture (`began` -> `changed` -> `ended`)
     /// with `.pixel` units and `scrollWheelEventIsContinuous = 1` so AppKit, WebKit, and Electron
     /// scroll views handle it consistently.
@@ -147,13 +147,17 @@ enum InputSimulation {
         source: CGEventSource? = nil
     ) throws -> [CGEvent] {
         if mode == .line {
-            let w1 = wheel1(direction: direction, pages: pages)
-            let w2 = wheel2(direction: direction, pages: pages)
-            guard let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: w1, wheel2: w2, wheel3: 0) else {
-                throw ComputerUseError.message("Failed to create scroll event.")
+            // Chromium moves at most one page for each event.
+            let count = min(10, max(1, Int(min(pages, 10).rounded(.up))))
+            return try (0..<count).map { _ in
+                let w1 = wheel1(direction: direction, pages: pages / Double(count))
+                let w2 = wheel2(direction: direction, pages: pages / Double(count))
+                guard let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: w1, wheel2: w2, wheel3: 0) else {
+                    throw ComputerUseError.message("Failed to create scroll event.")
+                }
+                event.location = point
+                return event
             }
-            event.location = point
-            return [event]
         }
 
         let totalW1 = pixelWheel1(direction: direction, pages: pages, viewportExtent: viewportExtent)
@@ -178,10 +182,24 @@ enum InputSimulation {
         return events
     }
 
-    static func scrollTargeted(at point: CGPoint, direction: String, pages: Double, mode: ScrollMode = .line, viewportExtent: CGFloat? = nil, pid: pid_t) throws {
+    static func scrollTargeted(
+        at point: CGPoint,
+        direction: String,
+        pages: Double,
+        mode: ScrollMode = .line,
+        viewportExtent: CGFloat? = nil,
+        window: (id: CGWindowID, point: CGPoint)?,
+        pid: pid_t
+    ) throws {
         try requireUsableComputerUseSession()
         let events = try makeScrollEvents(at: point, direction: direction, pages: pages, mode: mode, viewportExtent: viewportExtent, source: nil)
-        for event in events {
+        if let window {
+            for event in events {
+                try SkyLightSPI.shared.address(event, toWindow: window.id, at: window.point)
+            }
+        }
+        for (index, event) in events.enumerated() {
+            if mode == .line, index > 0 { Thread.sleep(forTimeInterval: 0.05) }
             event.postToPid(pid)
         }
         Thread.sleep(forTimeInterval: 0.1)
@@ -191,7 +209,8 @@ enum InputSimulation {
         try requireUsableComputerUseSession()
         let source = mode == .continuous ? CGEventSource(stateID: .hidSystemState) : nil
         let events = try makeScrollEvents(at: point, direction: direction, pages: pages, mode: mode, viewportExtent: viewportExtent, source: source)
-        for event in events {
+        for (index, event) in events.enumerated() {
+            if mode == .line, index > 0 { Thread.sleep(forTimeInterval: 0.05) }
             event.post(tap: .cghidEventTap)
         }
         Thread.sleep(forTimeInterval: 0.1)

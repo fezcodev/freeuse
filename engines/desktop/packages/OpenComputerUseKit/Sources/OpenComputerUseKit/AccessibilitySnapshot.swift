@@ -2531,6 +2531,35 @@ extension SnapshotBuilder {
         )
     }
 
+    static func currentPosition(of element: AXUIElement) -> CGPoint? {
+        guard let value = attributeValue(of: element, attribute: kAXPositionAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        return AXValueGetValue(value as! AXValue, .cgPoint, &point) ? point : nil
+    }
+
+    /// A scroll target and what lies in it around a point in window coordinates, the deepest first. Only
+    /// elements near the point count: Chromium reports rows outside the view as standing still at its edge.
+    /// Empty when a list is too long to find the row at the point.
+    static func scrollSamples(in root: AXUIElement, near point: CGPoint, windowBounds: CGRect) -> [AXUIElement] {
+        let most = 200
+        var node = root, found = [root]
+        for _ in 0..<24 {
+            let children = copyArray(node, attribute: kAXChildrenAttribute) ?? []
+            let frames = children.prefix(most).map { resolveLocalFrame(of: $0, windowBounds: windowBounds) ?? .null }
+            guard let next = frames.firstIndex(where: { $0.contains(point) }) else {
+                if children.count > most { return [] }
+                let near = frames.indices.filter { !frames[$0].isEmpty }.sorted {
+                    hypot(frames[$0].midX - point.x, frames[$0].midY - point.y) < hypot(frames[$1].midX - point.x, frames[$1].midY - point.y)
+                }
+                found = near.prefix(3).map { children[$0] } + found
+                break
+            }
+            node = children[next]
+            found.insert(node, at: 0)
+        }
+        return Array(found.prefix(ScrollMovement.sampleLimit))
+    }
+
     static func focusedWindowID(pid: pid_t) -> CGWindowID? {
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, 0.1)
