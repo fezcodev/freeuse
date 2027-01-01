@@ -258,7 +258,7 @@ createInterface({ input: process.stdin }).on("line", (l) => {
     assert(text(r1) === '{"a":1}' && text(r2) === '{"b":2}', "calls return the server's results, in order");
     let err = "";
     try { await c.call("die", {}); } catch (e) { err = e.message; }
-    assert(/fake exited \(3\)/.test(err) && c.dead, "a server that exits fails its call and marks the child dead");
+    assert(/^\w+ failed: fake exited \(3\)\. .*may have happened anyway/.test(err) && c.dead, "a server that exits fails its call and marks the child dead");
     // A server that answers the handshake with an error, or not at all, and stays up is stopped.
     const stubborn = join(dir, "stubborn.mjs");
     writeFileSync(stubborn, `

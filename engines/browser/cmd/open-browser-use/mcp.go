@@ -439,7 +439,7 @@ func mcpTools() []mcpTool {
 		{
 			Name:        "run_action_plan",
 			Title:       "Run Action Plan",
-			Description: "Run a line-oriented Open Browser Use action plan using the same session and current tab.",
+			Description: "Run a line-oriented Open Browser Use action plan using the same session and current tab. It stops at the first line that fails.",
 			InputSchema: objectSchema(map[string]any{
 				"script": stringSchema("Line-oriented action plan script."),
 			}, []string{"script"}),
@@ -510,7 +510,7 @@ func (server *mcpServer) callTool(params json.RawMessage) (map[string]any, error
 	}
 	output, err := handler(request.Name, request.Arguments)
 	if err != nil {
-		return mcpToolErrorResult(err.Error()), nil
+		return mcpFailedResult(request.Name, request.Arguments, output, err), nil
 	}
 	return mcpToolResult(output)
 }
@@ -534,11 +534,7 @@ func (server *mcpServer) runTool(name string, arguments map[string]any) (any, er
 		if err != nil {
 			return nil, err
 		}
-		response, _, err := server.runner.invoke("claimUserTab", map[string]any{"tabId": tabID})
-		if err == nil {
-			server.runner.currentTabID = tabID
-			server.runner.maybeEnableFocusEmulation(tabID)
-		}
+		response, _, err := server.runner.claimTab(tabID)
 		return response, err
 	case "close_tab":
 		return server.runCloseTabTool(arguments)
@@ -585,7 +581,11 @@ func (server *mcpServer) runTool(name string, arguments map[string]any) (any, er
 		if err != nil {
 			return nil, err
 		}
-		return server.runner.run(script)
+		output, err := server.runner.run(script)
+		if err != nil && len(output.Steps) == 0 {
+			return nil, err
+		}
+		return output, err
 	default:
 		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
@@ -781,6 +781,33 @@ func mcpToolResult(output any) (map[string]any, error) {
 		"structuredContent": structured,
 		"isError":           false,
 	}, nil
+}
+
+// mcpFailedResult puts what failed first, then what the browser answered or why no answer came.
+func mcpFailedResult(tool string, arguments map[string]any, output any, err error) map[string]any {
+	var failure *callFailure
+	if !errors.As(err, &failure) {
+		return mcpToolErrorResult(err.Error())
+	}
+	if method := optionalStringArg(arguments, "method"); method != "" {
+		tool += " " + method
+	}
+	text := tool + " failed: " + err.Error()
+	result := mcpToolErrorResult(text)
+	content := result["content"].([]map[string]any)
+	if response, ok := output.(map[string]any); output != nil && (!ok || len(response) > 0) {
+		if details, detailsErr := mcpToolResult(output); detailsErr == nil {
+			content = append(content, details["content"].([]map[string]any)...)
+			result["structuredContent"] = details["structuredContent"]
+		}
+	}
+	for errors.As(failure.cause, &failure) {
+	}
+	if failure.cause != nil && !strings.Contains(text, failure.cause.Error()) {
+		content = append(content, map[string]any{"type": "text", "text": failure.cause.Error()})
+	}
+	result["content"] = content
+	return result
 }
 
 func mcpToolErrorResult(message string) map[string]any {
