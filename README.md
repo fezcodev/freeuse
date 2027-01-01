@@ -119,6 +119,8 @@ sudo launchctl bootout system/com.fezcodev.freeuse.locked-use.broker
 sudo rm -rf "/Library/Application Support/FreeUse" /Library/Security/SecurityAgentPlugins/FreeUseLockAuth.bundle /Library/LaunchDaemons/com.fezcodev.freeuse.locked-use.broker.plist
 ```
 
+**A hostile program under your account can defeat the shield.** While an agent uses the locked Mac, such a program can keep it open without the shield, by ending or freezing FreeUse's processes again and again. Anyone who stands there then gets in without your password. The locks above help when a part crashes, not against a program that keeps at it. Somebody who only stands at the locked Mac did not get in, in any test.
+
 **The allowlist is weaker here.** The service checks that FreeUse's signed engine asks, not who started the engine. So any program that runs under your account can use the engine on the locked Mac, also for apps that your allowlist leaves out.
 
 ## Trust boundaries
