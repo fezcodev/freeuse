@@ -21,4 +21,13 @@ FreeUse's own Locked Use, which uses apps on a locked Mac, is built from `engine
 - **One engine for each session:** the engine is its own client, instead of a shared app agent.
 - **Left out:** the upstream build scripts, and the commands `certify`, `settings` and `recover`; `disable` does the work of `recover`.
 
+Taken over from Open Computer Use since then, as single changes of its macOS engine, without upstream's notes, scripts, Linux and Windows parts:
+
+| Change | Source commit | What it does here |
+| --- | --- | --- |
+| [#112](https://github.com/iFurySt/open-computer-use/pull/112) | d02fe908 | Says when a window lies outside every display |
+| [#124](https://github.com/iFurySt/open-computer-use/pull/124) | 5081057a | `list_windows`, and `window_id` in `get_app_state` |
+| [#201](https://github.com/iFurySt/open-computer-use/pull/201) | 29acb120 | One list of the errors that prove that a write did nothing |
+| [#212](https://github.com/iFurySt/open-computer-use/pull/212) | ac8eb39c | `scroll` without an element, and continuous scrolling. FreeUse's own part: the event names its window, each page gets its own event, and the result says so when nothing moved |
+
 Keep these notices with redistributed source. Upstream release automation, developer instructions, reference captures, and credentials are not part of the import. Review future updates as individual changes against the linked revisions. Do not pull entire upstream trees or replace the FreeUse build or release configuration.
