@@ -23,6 +23,16 @@ enum ScrollMovement: Equatable {
         return Array(containing) + near.prefix(limit - containing.count)
     }
 
+    /// Only content can show that nothing moved: a row at the scroll point, or a document larger than the
+    /// window. The window, its groups and its buttons also stand still around content that an app draws itself.
+    static func includesContent(frames: [CGRect], at point: CGPoint, windowSize: CGSize) -> Bool {
+        frames.contains { frame in
+            frame.contains(point)
+                && (frame.width * frame.height <= windowSize.width * windowSize.height / 4
+                    || frame.width > windowSize.width * 1.1 || frame.height > windowSize.height * 1.1)
+        }
+    }
+
     /// An element that is gone counts as moved: lists reuse or drop the rows that leave the window.
     static func compare(before: [CGPoint?], after: [CGPoint?]) -> ScrollMovement {
         let pairs = zip(before, after).compactMap { old, new in old.map { ($0, new) } }
@@ -33,10 +43,10 @@ enum ScrollMovement: Equatable {
         } ? .moved : .still
     }
 
-    /// Runs `scroll`, and waits up to `timeout` for the first element to move.
+    /// Runs `scroll`, and waits for the first element to move. Without content among them, standing still says nothing.
     static func observe(
         positions: () -> [CGPoint?],
-        timeout: TimeInterval = 0.6,
+        includesContent: Bool,
         sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
         scroll: () throws -> Void
     ) rethrows -> ScrollMovement {
@@ -45,22 +55,24 @@ enum ScrollMovement: Equatable {
         var waited: TimeInterval = 0
         while true {
             let outcome = compare(before: before, after: positions())
-            if outcome != .still || waited >= timeout { return outcome }
+            if outcome != .still { return outcome }
+            if waited >= (includesContent ? 0.6 : 0.2) { return includesContent ? .still : .unknown }
             sleep(0.1)
             waited += 0.1
         }
     }
 
     func note(windowMayBeStopped: Bool) -> String? {
+        let covered = windowMayBeStopped
+            ? " This window was covered when it was first read, and many apps stop a page that nobody can see. It may scroll once the window shows again, so do not repeat this."
+            : ""
         switch self {
         case .moved:
             return nil
         case .unknown:
-            return "Scroll sent, but FreeUse could not check whether the content moved. Compare the screenshots."
+            return "Scroll sent, but FreeUse could not check whether the content moved. Compare the screenshots." + covered
         case .still:
-            let covered = " This window was covered when it was first read, and many apps stop a page that nobody can see. It may scroll once the window shows again, so do not repeat this. Bring the window into view once; covering it afterwards keeps working."
-            return "Scroll sent, but nothing moved. The content may be at its end, or the app did not handle the scroll."
-                + (windowMayBeStopped ? covered : "")
+            return "Scroll sent, but nothing moved. The content may be at its end, or the app did not handle the scroll." + covered
         }
     }
 }

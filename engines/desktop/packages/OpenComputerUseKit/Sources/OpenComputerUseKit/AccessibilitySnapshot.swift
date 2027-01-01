@@ -2540,9 +2540,9 @@ extension SnapshotBuilder {
     /// A scroll target and what lies in it around a point in window coordinates, the deepest first. Only
     /// elements near the point count: Chromium reports rows outside the view as standing still at its edge.
     /// Empty when a list is too long to find the row at the point.
-    static func scrollSamples(in root: AXUIElement, near point: CGPoint, windowBounds: CGRect) -> [AXUIElement] {
+    static func scrollSamples(in root: AXUIElement, near point: CGPoint, windowBounds: CGRect) -> [(element: AXUIElement, frame: CGRect)] {
         let most = 200
-        var node = root, found = [root]
+        var node = root, found = [(element: root, frame: resolveLocalFrame(of: root, windowBounds: windowBounds) ?? .null)]
         for _ in 0..<24 {
             let children = copyArray(node, attribute: kAXChildrenAttribute) ?? []
             let frames = children.prefix(most).map { resolveLocalFrame(of: $0, windowBounds: windowBounds) ?? .null }
@@ -2551,11 +2551,11 @@ extension SnapshotBuilder {
                 let near = frames.indices.filter { !frames[$0].isEmpty }.sorted {
                     hypot(frames[$0].midX - point.x, frames[$0].midY - point.y) < hypot(frames[$1].midX - point.x, frames[$1].midY - point.y)
                 }
-                found = near.prefix(3).map { children[$0] } + found
+                found = near.prefix(3).map { (children[$0], frames[$0]) } + found
                 break
             }
             node = children[next]
-            found.insert(node, at: 0)
+            found.insert((node, frames[next]), at: 0)
         }
         return Array(found.prefix(ScrollMovement.sampleLimit))
     }

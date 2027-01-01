@@ -104,4 +104,12 @@ final class ScrollCoordinateAndContinuousTests: XCTestCase {
         XCTAssertEqual(visibleScrollPoint(of: CGRect(x: 0, y: 100, width: 600, height: 12000), windowSize: window), CGPoint(x: 300, y: 250))
         XCTAssertNil(visibleScrollPoint(of: CGRect(x: 0, y: 900, width: 600, height: 100), windowSize: window))
     }
+
+    func testGestureStepsArriveOneAfterTheOther() throws {
+        let events = try InputSimulation.makeScrollEvents(at: .zero, direction: "down", pages: 1, mode: .continuous)
+        var times: [UInt64] = []
+        InputSimulation.postScrollEvents(events, mode: .continuous) { times.append($0.timestamp) }
+        XCTAssertEqual(times.count, 3)
+        for (earlier, later) in zip(times, times.dropFirst()) { XCTAssertGreaterThanOrEqual(later, earlier + 15_000_000) }
+    }
 }

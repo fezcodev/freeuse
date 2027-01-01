@@ -182,6 +182,15 @@ enum InputSimulation {
         return events
     }
 
+    /// Native scroll views drop gestures, or jump, when the steps arrive at once or carry the time of their creation.
+    static func postScrollEvents(_ events: [CGEvent], mode: ScrollMode, post: (CGEvent) -> Void) {
+        for (index, event) in events.enumerated() {
+            if index > 0 { Thread.sleep(forTimeInterval: mode == .line ? 0.05 : 0.02) }
+            event.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            post(event)
+        }
+    }
+
     static func scrollTargeted(
         at point: CGPoint,
         direction: String,
@@ -198,10 +207,7 @@ enum InputSimulation {
                 try SkyLightSPI.shared.address(event, toWindow: window.id, at: window.point)
             }
         }
-        for (index, event) in events.enumerated() {
-            if mode == .line, index > 0 { Thread.sleep(forTimeInterval: 0.05) }
-            event.postToPid(pid)
-        }
+        postScrollEvents(events, mode: mode) { $0.postToPid(pid) }
         Thread.sleep(forTimeInterval: 0.1)
     }
 
@@ -209,10 +215,7 @@ enum InputSimulation {
         try requireUsableComputerUseSession()
         let source = mode == .continuous ? CGEventSource(stateID: .hidSystemState) : nil
         let events = try makeScrollEvents(at: point, direction: direction, pages: pages, mode: mode, viewportExtent: viewportExtent, source: source)
-        for (index, event) in events.enumerated() {
-            if mode == .line, index > 0 { Thread.sleep(forTimeInterval: 0.05) }
-            event.post(tap: .cghidEventTap)
-        }
+        postScrollEvents(events, mode: mode) { $0.post(tap: .cghidEventTap) }
         Thread.sleep(forTimeInterval: 0.1)
     }
 

@@ -1073,22 +1073,19 @@ public final class ComputerUseService {
             let point = record.localFrame.flatMap { frame in
                 snapshot.windowBounds.flatMap { visibleScrollPoint(of: frame, windowSize: $0.size) }
             }
-            var movement = ScrollMovement.still
-            if scrollMode == .line,
-               let repeatCount = integralScrollPageCount(pages),
-               let rawAction = record.rawActions.first(where: { $0.caseInsensitiveCompare("AXScroll\(normalized.capitalized)ByPage") == .orderedSame }),
-               let element = record.element {
-                movement = try observingScroll(near: point, target: record, snapshot: snapshot) {
+            let pageAction = record.rawActions.first { $0.caseInsensitiveCompare("AXScroll\(normalized.capitalized)ByPage") == .orderedSame }
+            // The system's own page action moves native scroll areas the wrong way, so it is only for
+            // windows that a wheel event cannot name.
+            if scrollMode == .line, !canAddressWindow(of: snapshot), let pageAction, let element = record.element,
+               let repeatCount = integralScrollPageCount(pages) {
+                let movement = try observingScroll(near: point, target: record, snapshot: snapshot) {
                     for _ in 0..<repeatCount {
                         try requireUsableComputerUseSession()
-                        _ = AXUIElementPerformAction(element, rawAction as CFString)
+                        _ = AXUIElementPerformAction(element, pageAction as CFString)
                         Thread.sleep(forTimeInterval: 0.05)
                     }
                 }
-                // Some apps accept the action and do nothing; a wheel event may still reach them.
-                guard movement == .still, point != nil else {
-                    return try scrollResult(movement, query: query, snapshot: snapshot)
-                }
+                return try scrollResult(movement, query: query, snapshot: snapshot)
             }
 
             guard let frame = record.localFrame else {
@@ -1098,7 +1095,7 @@ public final class ComputerUseService {
                 throw ComputerUseError.stateUnavailable("element \(elementIndex) is outside the visible part of the window. Scroll its container, or omit element_index to scroll at the window center.")
             }
             let visible = frame.intersection(CGRect(origin: .zero, size: windowBounds.size))
-            movement = try observingScroll(near: point, target: record, snapshot: snapshot) {
+            let movement = try observingScroll(near: point, target: record, snapshot: snapshot) {
                 try performScrollEvent(
                     at: try windowPointToGlobalPoint(snapshot: snapshot, point: point),
                     direction: normalized,
@@ -1158,7 +1155,7 @@ public final class ComputerUseService {
     private func observingScroll(near point: CGPoint?, target: ElementRecord?, snapshot: AppSnapshot, _ scroll: () throws -> Void) rethrows -> ScrollMovement {
         let bounds = snapshot.windowBounds ?? .zero
         let point = point ?? CGPoint(x: bounds.width / 2, y: bounds.height / 2)
-        let samples: [AXUIElement]
+        let samples: [(element: AXUIElement, frame: CGRect)]
         if snapshot.elements.count <= 1, let root = target?.element {
             // A snapshot from `query` holds the target alone, and a scroll area does not move itself.
             samples = SnapshotBuilder.scrollSamples(in: root, near: point, windowBounds: bounds)
@@ -1166,9 +1163,13 @@ public final class ComputerUseService {
             let elements = snapshot.elements.values.compactMap { record in
                 record.isSyntheticText ? nil : record.element.flatMap { element in record.localFrame.map { (element: element, frame: $0) } }
             }
-            samples = ScrollMovement.sampleIndexes(frames: elements.map(\.frame), around: point).map { elements[$0].element }
+            samples = ScrollMovement.sampleIndexes(frames: elements.map(\.frame), around: point).map { elements[$0] }
         }
-        return try ScrollMovement.observe(positions: { samples.map(SnapshotBuilder.currentPosition) }, scroll: scroll)
+        return try ScrollMovement.observe(
+            positions: { samples.map { SnapshotBuilder.currentPosition(of: $0.element) } },
+            includesContent: ScrollMovement.includesContent(frames: samples.map(\.frame), at: point, windowSize: bounds.size),
+            scroll: scroll
+        )
     }
 
     private func scrollResult(_ movement: ScrollMovement, query: String, snapshot: AppSnapshot) throws -> ToolCallResult {
@@ -2769,6 +2770,10 @@ public final class ComputerUseService {
         return max(Int(rounded), 1)
     }
 
+    private func canAddressWindow(of snapshot: AppSnapshot) -> Bool {
+        snapshot.targetWindowID != nil && snapshot.windowBounds != nil && SkyLightSPI.shared.canAddressWindows
+    }
+
     private func performScrollEvent(
         at point: CGPoint,
         direction: String,
@@ -2779,7 +2784,7 @@ public final class ComputerUseService {
         snapshot: AppSnapshot
     ) throws {
         var window: (id: CGWindowID, point: CGPoint)?
-        if let windowID = snapshot.targetWindowID, let bounds = snapshot.windowBounds, SkyLightSPI.shared.canAddressWindows {
+        if canAddressWindow(of: snapshot), let windowID = snapshot.targetWindowID, let bounds = snapshot.windowBounds {
             window = (windowID, CGPoint(x: point.x - bounds.minX, y: point.y - bounds.minY))
         }
         guard !snapshot.windowBound || window != nil else {
