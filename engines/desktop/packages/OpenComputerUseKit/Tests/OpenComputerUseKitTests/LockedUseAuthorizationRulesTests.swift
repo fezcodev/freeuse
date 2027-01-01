@@ -10,20 +10,25 @@ final class LockedUseAuthorizationRulesTests: XCTestCase {
         try XCTUnwrap(PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any])
     }
 
-    func testOnlyPrivilegedNonUIRuleIsAcceptedForRuntimeButLegacyCanBeRemoved() {
-        let current: [String: Any] = ["class": "evaluate-mechanisms", "shared": false,
-                                      "mechanisms": [LockedUseAuthorizationRules.remoteMechanism]]
-        XCTAssertTrue(LockedUseAuthorizationRules.isOwnedRemoteRule(current))
-        var old = current
-        old["mechanisms"] = ["OCULockAuth:remote"]
-        XCTAssertFalse(LockedUseAuthorizationRules.isOwnedRemoteRule(old))
-        XCTAssertTrue(LockedUseAuthorizationRules.isOwnedRemoteRule(old, allowLegacy: true))
-        old["mechanisms"] = ["OCULockAuth:load-check,privileged"]
-        XCTAssertFalse(LockedUseAuthorizationRules.isOwnedRemoteRule(old, allowLegacy: true))
-        old["mechanisms"] = [LockedUseAuthorizationRules.remoteMechanism, "other:allow"]
-        XCTAssertFalse(LockedUseAuthorizationRules.isOwnedRemoteRule(old, allowLegacy: true))
-        old = current; old["shared"] = true
-        XCTAssertFalse(LockedUseAuthorizationRules.isOwnedRemoteRule(old, allowLegacy: true))
+    func testPlugInIsAskedOnlyBehindAClosedGate() throws {
+        let rights = Dictionary(uniqueKeysWithValues: LockedUseAuthorizationRules.ownRights.map { ($0.name, $0.rule) })
+        XCTAssertEqual(rights[LockedUseAuthorizationRules.gateRight]?["class"] as? String, "deny")
+        let entry = try XCTUnwrap(rights[LockedUseAuthorizationRules.remoteRight])
+        XCTAssertEqual(entry["rule"] as? [String], [LockedUseAuthorizationRules.gateRight, LockedUseAuthorizationRules.mechanismRight])
+        XCTAssertEqual(entry["k-of-n"] as? Int, 2, "Both must agree")
+        for (name, rule) in rights {
+            XCTAssertTrue(LockedUseAuthorizationRules.isOwn(rule, name: name))
+            XCTAssertFalse(LockedUseAuthorizationRules.isOwn(["class": "user"], name: name))
+        }
+        var changed = entry; changed["k-of-n"] = 1
+        XCTAssertFalse(LockedUseAuthorizationRules.isOwn(changed, name: LockedUseAuthorizationRules.remoteRight))
+        changed = entry; changed["rule"] = [LockedUseAuthorizationRules.mechanismRight]
+        XCTAssertFalse(LockedUseAuthorizationRules.isOwn(changed, name: LockedUseAuthorizationRules.remoteRight))
+        changed = try XCTUnwrap(rights[LockedUseAuthorizationRules.mechanismRight])
+        changed["mechanisms"] = [LockedUseAuthorizationRules.remoteMechanism, "other:allow"]
+        XCTAssertFalse(LockedUseAuthorizationRules.isOwn(changed, name: LockedUseAuthorizationRules.mechanismRight))
+        changed["mechanisms"] = [LockedUseAuthorizationRules.remoteMechanism]; changed["shared"] = true
+        XCTAssertFalse(LockedUseAuthorizationRules.isOwn(changed, name: LockedUseAuthorizationRules.mechanismRight))
     }
 
     func testDefaultFallbackAndUnrelatedFieldsSurviveRoundTrip() throws {
@@ -48,12 +53,18 @@ final class LockedUseAuthorizationRulesTests: XCTestCase {
             [LockedUseAuthorizationRules.remoteRight, "psso-screensaver", "enterprise-fallback"])
     }
 
-    func testExternalChangesRefuseRestoreAndInstallation() throws {
+    func testRemovalKeepsWhatAnotherProgramChanged() throws {
         let before = try data(["class": "rule", "rule": ["use-login-window-ui"]])
         let plan = try LockedUseAuthorizationRules.planInstallation(current: before)
         var changed = try object(plan.installed)
         changed["rule"] = [LockedUseAuthorizationRules.remoteRight, "psso-screensaver"]
-        XCTAssertThrowsError(try LockedUseAuthorizationRules.planUninstallation(current: data(changed), plan: plan))
+        let left = try object(LockedUseAuthorizationRules.planUninstallation(current: data(changed), plan: plan))
+        XCTAssertEqual(left["rule"] as? [String], ["psso-screensaver"])
+        changed["rule"] = ["psso-screensaver"]
+        XCTAssertEqual(try object(LockedUseAuthorizationRules.planUninstallation(current: data(changed), plan: plan))["rule"] as? [String], ["psso-screensaver"])
+        changed["rule"] = [LockedUseAuthorizationRules.remoteRight]
+        XCTAssertEqual(try object(LockedUseAuthorizationRules.planUninstallation(current: data(changed), plan: plan))["rule"] as? [String], ["use-login-window-ui"])
+        changed["rule"] = [LockedUseAuthorizationRules.remoteRight, "psso-screensaver"]
         XCTAssertFalse(try LockedUseAuthorizationRules.installationStillApplicable(current: data(changed), plan: plan))
     }
 

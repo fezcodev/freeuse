@@ -32,7 +32,10 @@ public struct LockedUseReturnAllowance: Sendable {
             guard down == nil else { rejection = .sequence; revoke(); return false }
             down = (target, now); return true
         }
-        guard let down, down.target == target, now >= down.at, now - down.at < 0.25 else {
+        // macOS hides keys from both filters while a password field has the focus. If the field gives it up after the
+        // press, only the release gets here. It still needs the secret tag, and ends the capability.
+        guard let down else { revoke(); return true }
+        guard down.target == target, now >= down.at, now - down.at < 0.25 else {
             rejection = .sequence; revoke(); return false
         }
         revoke(); return true

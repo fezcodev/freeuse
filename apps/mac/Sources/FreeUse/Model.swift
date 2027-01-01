@@ -119,6 +119,9 @@ final class Model {
     private(set) var granted: Set<Permission> = []
     private(set) var asked: Set<Permission> = []
     private(set) var browserConnected: Bool?
+    private(set) var lockedUse: LockedUse?
+    /// What the switch shows while macOS asks for the password.
+    private(set) var lockedUseWaits: Bool?
 
     /// The change that waits for Touch ID or the password. Its switch already shows it.
     private(set) var pending: Change?
@@ -268,6 +271,21 @@ final class Model {
         }
     }
 
+    /// Installs or removes system parts, so macOS itself asks for an administrator's password, both ways.
+    func useWhileLocked(_ on: Bool) {
+        guard lockedUseWaits == nil else { return }
+        note = nil
+        withAnimation(.snappy) { lockedUseWaits = on }
+        Task {
+            do { let _: Done = try await helper.ask("lockedUse", ["on": on]) }
+            catch HelperError.refused(let why) { note = why }
+            catch { note = "FreeUse could not change that." }
+            while checking { try? await Task.sleep(for: .milliseconds(100)) }
+            await check()
+            withAnimation(.snappy) { lockedUseWaits = nil }
+        }
+    }
+
     func start() {
         guard !starting else { return }
         starting = true
@@ -333,6 +351,7 @@ final class Model {
             asked = Set(answers.keys)
             granted = Set(answers.filter(\.value).keys)
             browserConnected = news.browser
+            lockedUse = news.lockedUse
         }
     }
 

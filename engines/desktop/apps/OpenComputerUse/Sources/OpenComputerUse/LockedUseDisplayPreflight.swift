@@ -32,13 +32,13 @@ struct LockedUseDisplayPreflight {
     }
     /// Replaces the external wake; injected so tests observe call order and retries.
     var declareUserActivity: (inout IOPMAssertionID) -> Void = { identifier in
-        _ = IOPMAssertionDeclareUserActivity("Open Computer Use locked session" as CFString,
+        _ = IOPMAssertionDeclareUserActivity("FreeUse on the locked Mac" as CFString,
                                              kIOPMUserActiveLocal, &identifier)
     }
     var releaseUserActivity: (IOPMAssertionID) -> Void = { _ = IOPMAssertionRelease($0) }
     var sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    var logger: Logger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "DisplayPreflight")
+    var logger: Logger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "DisplayPreflight")
 
     /// Wakes a dark display and waits (bounded) for it to report active.
     /// Returns the terminal reason, purely for logging.
@@ -78,7 +78,7 @@ final class LockedUseDisplayHold: @unchecked Sendable {
         var identifier: IOPMAssertionID = 0
         let properties: [String: Any] = [
             kIOPMAssertionTypeKey: kIOPMAssertionTypePreventUserIdleDisplaySleep,
-            kIOPMAssertionNameKey: "Open Computer Use locked session",
+            kIOPMAssertionNameKey: "FreeUse on the locked Mac",
             kIOPMAssertionLevelKey: kIOPMAssertionLevelOn,
             kIOPMAssertionTimeoutKey: Self.safetyTimeout,
             kIOPMAssertionTimeoutActionKey: kIOPMAssertionTimeoutActionRelease,

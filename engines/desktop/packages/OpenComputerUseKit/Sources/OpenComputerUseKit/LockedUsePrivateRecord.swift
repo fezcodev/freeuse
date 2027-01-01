@@ -9,7 +9,7 @@ public enum LockedUsePrivateRecord {
         guard geteuid() == 0, ["lease-recovery.json", "validation-report.json"].contains(name) else {
             throw LockedUseClientApprovals.Failure.insecureFile
         }
-        try write(data, directory: URL(fileURLWithPath: "/Library/Application Support/OpenComputerUse/LockedUse"), name: name, owner: 0)
+        try write(data, directory: URL(fileURLWithPath: "/Library/Application Support/FreeUse/LockedUse"), name: name, owner: 0)
     }
 
     static func write(_ data: Data, directory: URL, name: String, owner: UInt32) throws {

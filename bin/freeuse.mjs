@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { installApp, serveApp } from '../cli/app.mjs';
@@ -19,10 +20,12 @@ const usage = `FreeUse ${version}
   freeuse mcp --config FILE                 Serve the enabled tools over stdio
   freeuse serve --config FILE               Serve HTTP using an existing authenticated configuration
   freeuse connect HOST --config /FILE [--remote-bin /PATH]   Run remote MCP over existing SSH
+  freeuse locked-use enable|disable|status   Let agents use apps while this Mac is locked
   freeuse --version
 
 Setup creates a new local configuration. Only --extension-id registers a Brave host.
-No service or credentials are installed. See README.md for platform requirements.`;
+No service or credentials are installed, except by locked-use enable, which asks for an administrator's password.
+See README.md for platform requirements.`;
 
 const string = { type: 'string' };
 const flag = { type: 'boolean' };
@@ -35,14 +38,21 @@ const options = {
   serve: { config: string },
   connect: { config: string, 'remote-bin': string },
   extension: {},
+  'locked-use': {},
 };
 
 function main([command, ...args]) {
   if (!command || command === '--help' || command === '-h' || args.includes('--help')) return console.log(usage);
   if (command === '--version' || command === '-v') return console.log(version);
   if (!Object.hasOwn(options, command)) throw new Error('Unknown command. See freeuse --help.');
-  const { values, positionals } = parseArgs({ args, options: options[command], allowPositionals: command === 'connect' });
+  const { values, positionals } = parseArgs({ args, options: options[command], allowPositionals: ['connect', 'locked-use'].includes(command) });
   if (command === 'extension') return console.log(extension);
+  if (command === 'locked-use') {
+    if (positionals.length !== 1 || !['enable', 'disable', 'status'].includes(positionals[0])) throw new Error('Use freeuse locked-use enable, disable or status.');
+    if (process.platform !== 'darwin') throw new Error('Only a Mac has this.');
+    process.exitCode = spawnSync(binary('open-computer-use'), [command, positionals[0]], { stdio: 'inherit' }).status ?? 1;
+    return;
+  }
   if (!values.config) throw new Error('Specify --config FILE. FreeUse never selects a live bridge config by default.');
   if (command === 'connect') {
     if (positionals.length !== 1) throw new Error('Specify exactly one SSH host.');

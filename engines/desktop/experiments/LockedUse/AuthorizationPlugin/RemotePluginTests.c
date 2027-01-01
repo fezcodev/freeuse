@@ -9,13 +9,13 @@ static unsigned results, deactivations, markers;
 static AuthorizationResult expectedResult = kAuthorizationResultDeny;
 static OSStatus setContext(AuthorizationEngineRef engine, AuthorizationString key,
                           AuthorizationContextFlags flags, const AuthorizationValue *value) {
-    const char marker[] = "OCULockAuth-loaded-v1";
+    const char marker[] = "FreeUseLockAuth-loaded-v1";
     assert(engine);
-    if (strcmp(key, "dev.opencomputeruse.locked-use.load-check.audit-session") == 0) {
+    if (strcmp(key, "com.fezcodev.freeuse.locked-use.load-check.audit-session") == 0) {
         assert(flags == kAuthorizationContextFlagExtractable && value && value->length == sizeof(uint32_t));
         return errAuthorizationSuccess;
     }
-    assert(strcmp(key, "dev.opencomputeruse.locked-use.load-check") == 0);
+    assert(strcmp(key, "com.fezcodev.freeuse.locked-use.load-check") == 0);
     assert(flags == kAuthorizationContextFlagExtractable);
     assert(value && value->length == sizeof(marker) && memcmp(value->data, marker, sizeof(marker)) == 0);
     markers++;

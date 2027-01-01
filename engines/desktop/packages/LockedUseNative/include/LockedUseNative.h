@@ -13,6 +13,8 @@ typedef struct {
 /* Kernel-supplied connection identity, including pid version in the token.
  * Never reconstruct it from a pid reported by a client. Returns 0 on success. */
 int ocu_copy_peer_identity(int socket_fd, OCUPeerIdentity *out_identity);
+/* SIGKILL for exactly the process with this 32 byte audit token, never for a later one with its pid. 0 if sent. */
+int ocu_kill_process(const void *audit_token);
 /* 0: no allow ACE grants mutation; 1: unsafe; -1: inspection failed. */
 int ocu_has_mutating_acl(int file_fd);
 int ocu_has_any_acl(int file_fd);

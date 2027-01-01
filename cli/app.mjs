@@ -87,6 +87,19 @@ async function readJSON(command, args) {
 
 const permissions = { accessibility: ['Accessibility', 'accessibilityTrusted'], screenshots: ['ScreenCapture', 'screenCaptureGranted'] };
 
+// Using apps while the Mac is locked: null if this build can't, and nothing is installed that could be removed.
+async function lockedUse(engine) {
+  const now = await readJSON(engine, ['locked-use', 'status', '--json']);
+  if (!now) return null;
+  const on = now.pluginInstalled || now.brokerInstalled;
+  if (!on && !now.bundledPluginVersion) return null;
+  return {
+    on, works: now.available,
+    outdated: on && !!now.bundledPluginVersion && now.installedPluginVersion !== now.bundledPluginVersion,
+    missing: ['accessibility', 'inputMonitoring'].filter(name => now[`guardian${name[0].toUpperCase()}${name.slice(1)}`] === false),
+  };
+}
+
 // The requests that the app sends, one JSON object per line. Only its stdin reaches this, never HTTP or MCP.
 export function helper(file, { engine = () => binary('open-computer-use'), browser = () => binary('open-browser-use'), agents } = {}) {
   const read = () => loadConfig({ mode: 'stdio', config: file });
@@ -111,9 +124,10 @@ export function helper(file, { engine = () => binary('open-computer-use'), brows
     async checks() {
       const cfg = read();
       const socket = cfg.obuSocket ? ['--socket', cfg.obuSocket] : [];
-      const [mac, info] = await Promise.all([
+      const [mac, info, locked] = await Promise.all([
         cfg.appsOn ? readJSON(engine(), ['doctor', '--json']) : null,
         cfg.tabsOn ? readJSON(browser(), ['info', '--timeout', '2s', ...socket]) : null,
+        cfg.appsOn && process.platform === 'darwin' ? lockedUse(engine()) : null,
       ]);
       const screenshots = mac?.[permissions.screenshots[1]] ?? null;
       // A running engine never learns that it may take screenshots now. The server starts a new one for the next call.
@@ -122,6 +136,7 @@ export function helper(file, { engine = () => binary('open-computer-use'), brows
       return {
         accessibility: mac?.[permissions.accessibility[1]] ?? null, screenshots,
         browser: cfg.tabsOn ? info?.result?.metadata?.nativeHostName === nativeHost : null,
+        lockedUse: locked,
       };
     },
 
@@ -136,6 +151,16 @@ export function helper(file, { engine = () => binary('open-computer-use'), brows
       if ((await readJSON(engine(), ['doctor', '--json']))?.[key] !== false) return {};
       await run('/usr/bin/tccutil', ['reset', list, engineID], 10_000);
       if (ask) await run(engine(), ['request-permission', permission], 10_000);
+      return {};
+    },
+
+    // Both ways change the login rules, so macOS asks an administrator for the password.
+    async lockedUse({ on }) {
+      const done = await run(engine(), ['locked-use', on ? 'enable' : 'disable'], 600_000);
+      const why = done.stderr.trim();
+      if (!done.ok && !why.includes('(-128)')) { // -128: somebody pressed Cancel.
+        throw new PolicyError(/execution error: ([\s\S]*?) \(-?\d+\)$/m.exec(why)?.[1] || why.split('\n').at(-1) || 'FreeUse could not do that.');
+      }
       return {};
     },
 

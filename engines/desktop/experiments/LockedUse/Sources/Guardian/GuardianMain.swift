@@ -107,7 +107,7 @@ struct GuardianMain {
                     throw GuardianError.message("socketpair failed")
                 }
                 defer { close(descriptors[0]); close(descriptors[1]) }
-                let requirement = "identifier \"dev.opencomputeruse.locked-use.guardian.dev\" and anchor apple generic"
+                let requirement = "identifier \"com.fezcodev.freeuse.locked-use.guardian\" and anchor apple generic"
                 let identity = try LockedUsePeerIdentity.verified(socket: descriptors[0], requirement: requirement)
                 guard identity.userID == geteuid(), identity.processID == getpid(),
                       identity.auditSessionID == LockedUseSession.current().auditSessionID else {
@@ -245,7 +245,7 @@ enum GuardianError: Error { case message(String) }
     var lastHeartbeat = ProcessInfo.processInfo.systemUptime
     var lastLock = -Double.infinity
     var stopping = false
-    let logger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "Watchdog")
+    let logger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "Watchdog")
     var stopReason: String?
     func stop(_ reason: String) {
         if stopReason == nil { logger.notice("stopping reason=\(reason, privacy: .public)"); stopReason = reason }

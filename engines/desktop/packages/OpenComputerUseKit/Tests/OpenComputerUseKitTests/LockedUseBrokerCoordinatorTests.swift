@@ -181,4 +181,158 @@ final class LockedUseBrokerCoordinatorTests: XCTestCase {
         XCTAssertThrowsError(try broker.handle(.init(operation: .begin, session: wrong), context: agent, now: 1))
         XCTAssertThrowsError(try broker.handle(.init(operation: .begin, session: locked), context: guardian, now: 1))
     }
+
+    func testUnlockWaitsForTheGateAndClosesItRightAfter() throws {
+        var broker = LockedUseBrokerCoordinator(enabled: true, backendValidated: true, requiresGate: true)
+        let begin = try broker.handle(.init(operation: .begin, session: locked), context: agent, now: 1)
+        let lease = try XCTUnwrap(begin.leaseID)
+        _ = try broker.handle(.init(operation: .guardianHello, leaseID: lease, token: begin.token), context: guardian, now: 1.1)
+        XCTAssertFalse(broker.wantsGate, "The guards do not shield the screen yet")
+        func report(_ now: TimeInterval) throws -> LockedUseIPCReply {
+            try broker.handle(.init(operation: .guardianReport, leaseID: lease, session: locked, guards: healthy), context: guardian, now: now)
+        }
+        XCTAssertFalse(try report(1.2).effects.contains("requestUnlock"))
+        XCTAssertTrue(broker.wantsGate)
+        XCTAssertThrowsError(try broker.handle(.init(operation: .pluginClaim), context: plugin, now: 1.25))
+        broker.observeGate(open: true)
+        XCTAssertTrue(try report(1.3).effects.contains("requestUnlock"))
+        broker.observeGate(open: true)
+        XCTAssertTrue(broker.wantsGate)
+        try grant(&broker, lease: lease)
+        broker.observeGate(open: true)
+        XCTAssertFalse(broker.wantsGate)
+
+        var ended = LockedUseBrokerCoordinator(enabled: true, backendValidated: true, requiresGate: true)
+        let second = try ended.handle(.init(operation: .begin, session: locked), context: agent, now: 1)
+        _ = try ended.handle(.init(operation: .guardianHello, leaseID: second.leaseID, token: second.token), context: guardian, now: 1.1)
+        _ = try ended.handle(.init(operation: .guardianReport, leaseID: second.leaseID, session: locked, guards: healthy), context: guardian, now: 1.2)
+        XCTAssertTrue(ended.wantsGate)
+        try ended.disconnected(agent)
+        ended.observeGate(open: false)
+        XCTAssertFalse(ended.wantsGate)
+    }
+
+    func testGateRepeatsAFailedWriteAndClosesAfterAnOvertakenWish() {
+        final class Rule: @unchecked Sendable { let lock = NSLock(); var fail = 1; var values: [Bool] = [] }
+        struct Busy: Error {}
+        let rule = Rule()
+        let gate = LockedUseGate { open in
+            rule.lock.lock(); defer { rule.lock.unlock() }
+            if rule.fail > 0 { rule.fail -= 1; throw Busy() }
+            rule.values.append(open)
+        }
+        func settle(open: Bool) { for _ in 0..<20 { gate.set(open: open); Thread.sleep(forTimeInterval: 0.01) } }
+        settle(open: true)
+        XCTAssertTrue(gate.isOpen)
+        settle(open: false)
+        XCTAssertFalse(gate.isOpen)
+        XCTAssertEqual(rule.values, [true, false])
+        gate.set(open: true); gate.set(open: false)
+        XCTAssertFalse(gate.isOpen, "Open only counts while it is wanted")
+        settle(open: false)
+        XCTAssertEqual(rule.values.last, false)
+    }
+
+    /// A working lease with both guards, as an agent uses the unlocked screen behind the shields.
+    private func active(_ broker: inout LockedUseBrokerCoordinator) throws -> UUID {
+        func at(_ context: LockedUseBrokerCoordinator.Context, _ pid: Int32) -> LockedUseBrokerCoordinator.Context {
+            .init(id: context.id, role: context.role, userID: context.userID, auditSessionID: context.auditSessionID, processID: pid)
+        }
+        let begin = try broker.handle(.init(operation: .begin, session: locked), context: at(agent, 10), now: 1)
+        let lease = try XCTUnwrap(begin.leaseID)
+        let hello = try broker.handle(.init(operation: .guardianHello, leaseID: lease, token: begin.token), context: at(guardian, 11), now: 1.1)
+        let watchdog = LockedUseBrokerCoordinator.Context(id: UUID(), role: .guardian, userID: 501, auditSessionID: 42, processID: 12)
+        _ = try broker.handle(.init(operation: .watchdogHello, leaseID: lease, token: hello.token), context: watchdog, now: 1.1)
+        _ = try broker.handle(.init(operation: .watchdogReport, leaseID: lease, session: locked, guards: healthy), context: watchdog, now: 1.15)
+        _ = try broker.handle(.init(operation: .guardianReport, leaseID: lease, session: locked, guards: healthy), context: guardian, now: 1.2)
+        try grant(&broker, lease: lease)
+        _ = try broker.handle(.init(operation: .guardianReport, leaseID: lease, session: unlocked, guards: healthy, unlockWorkPending: false), context: guardian, now: 1.5)
+        XCTAssertEqual(broker.phase, .active)
+        return lease
+    }
+
+    func testScreenIsLockedByTheServiceWhenBothGuardsDie() throws {
+        var broker = LockedUseBrokerCoordinator(enabled: true, backendValidated: true, requiresWatchdog: true)
+        let lease = try active(&broker)
+        XCTAssertFalse(try broker.observeConsole(unlocked, now: 1.55), "The screen is shielded, so nothing to lock")
+        try broker.pollRecordedProcesses { [11, 12].contains($0) }
+        XCTAssertEqual(broker.phase, .relocking)
+        XCTAssertFalse(try broker.observeConsole(.init(state: .unlocked, userID: 502, auditSessionID: 43), now: 1.6), "Another user's session")
+        XCTAssertTrue(try broker.observeConsole(unlocked, now: 1.6))
+        _ = try broker.handle(.init(operation: .quiesced, leaseID: lease), context: agent, now: 1.7)
+        XCTAssertFalse(try broker.observeConsole(locked, now: 1.8))
+        try broker.pollRecordedProcesses { [11, 12].contains($0) }
+        XCTAssertEqual(broker.phase, .awaitingManualUnlock)
+        XCTAssertTrue(broker.isFullyReleased)
+        XCTAssertThrowsError(try broker.handle(.init(operation: .begin, session: locked), context: agent, now: 1.9), "First the user logs in")
+        XCTAssertFalse(try broker.observeConsole(locked, now: 2))
+        XCTAssertFalse(try broker.observeConsole(unlocked, now: 3))
+        XCTAssertEqual(broker.phase, .idle)
+        XCTAssertNoThrow(try broker.handle(.init(operation: .begin, session: locked), context: agent, now: 4))
+    }
+
+    func testFrozenProcessesAreEndedWhenTheScreenStaysOpen() throws {
+        var broker = LockedUseBrokerCoordinator(enabled: true, backendValidated: true, requiresWatchdog: true)
+        _ = try active(&broker)
+        XCTAssertTrue(broker.overdueProcesses(unlocked, now: 100).isEmpty, "An agent at work is not overdue")
+        // The frozen engine keeps the dead main guard in the process list, so only the watchdog seems gone.
+        try broker.disconnected(try XCTUnwrap(broker.recordedGuardian))
+        try broker.pollRecordedProcesses { $0 == 12 }
+        XCTAssertEqual(broker.phase, .relocking)
+        XCTAssertFalse(try broker.observeConsole(unlocked, now: 2), "The main guard seems to live")
+        XCTAssertTrue(broker.overdueProcesses(unlocked, now: 2).isEmpty)
+        XCTAssertTrue(broker.overdueProcesses(unlocked, now: 6.9).isEmpty)
+        XCTAssertTrue(broker.overdueProcesses(locked, now: 7).isEmpty, "A locked screen is no reason")
+        XCTAssertTrue(broker.overdueProcesses(.init(state: .unlocked, userID: 502, auditSessionID: 43), now: 7).isEmpty)
+        XCTAssertEqual(broker.overdueProcesses(unlocked, now: 7).map(\.processID), [10, 11, 12])
+        try broker.pollRecordedProcesses { _ in true }
+        XCTAssertTrue(try broker.observeConsole(unlocked, now: 7.1))
+        XCTAssertFalse(try broker.observeConsole(locked, now: 7.3))
+        XCTAssertEqual(broker.phase, .awaitingManualUnlock)
+        XCTAssertTrue(broker.overdueProcesses(unlocked, now: 60).isEmpty, "The user has logged in")
+        try broker.pollRecordedProcesses { _ in true }
+        XCTAssertFalse(try broker.observeConsole(locked, now: 61))
+        XCTAssertFalse(try broker.observeConsole(unlocked, now: 62))
+        _ = try broker.handle(.init(operation: .begin, session: locked), context: agent, now: 63)
+        try broker.disconnected(agent)
+        XCTAssertEqual(broker.phase, .relocking)
+        XCTAssertTrue(broker.overdueProcesses(unlocked, now: 64).isEmpty, "Each relock has its own 5 s")
+    }
+
+    func testDeadWatchdogDoesNotKeepLaterLeasesOut() throws {
+        var broker = LockedUseBrokerCoordinator(enabled: true, backendValidated: true, requiresWatchdog: true)
+        let lease = try active(&broker)
+        try broker.pollRecordedProcesses { $0 == 12 }
+        XCTAssertEqual(broker.phase, .relocking)
+        XCTAssertFalse(try broker.observeConsole(unlocked, now: 1.6), "The main guard still shields and locks")
+        _ = try broker.handle(.init(operation: .quiesced, leaseID: lease), context: agent, now: 1.7)
+        _ = try broker.handle(.init(operation: .guardianReport, leaseID: lease, session: locked, guards: healthy, unlockWorkPending: false), context: guardian, now: 1.8)
+        _ = try broker.handle(.init(operation: .guardianReleased, leaseID: lease), context: guardian, now: 1.9)
+        XCTAssertFalse(broker.isFullyReleased)
+        try broker.pollRecordedProcesses { $0 == 12 }
+        XCTAssertTrue(broker.isFullyReleased)
+    }
+
+    func testUserIsNeitherShutOutByABrokenServiceNorSharesAnAgentsScreen() {
+        struct Unreachable: Error {}
+        XCTAssertNoThrow(try LockedUseActionScope.requireUsersOwnScreen(phase: { .idle }, guardsRun: { true }))
+        XCTAssertNoThrow(try LockedUseActionScope.requireUsersOwnScreen(phase: { throw Unreachable() }, guardsRun: { false }))
+        XCTAssertThrowsError(try LockedUseActionScope.requireUsersOwnScreen(phase: { throw Unreachable() }, guardsRun: { true }))
+        for phase in [LockedUseStateMachine.Phase.preparing, .authorizing, .unlocking, .active, .relocking] {
+            XCTAssertThrowsError(try LockedUseActionScope.requireUsersOwnScreen(phase: { phase }, guardsRun: { false }))
+        }
+    }
+
+    func testConsoleSessionIsTheOwnersOnly() {
+        func user(_ audit: Int, locked: Bool) -> [String: Any] {
+            var user: [String: Any] = ["kCGSSessionAuditIDKey": audit, "kCGSSessionUserIDKey": 501,
+                "kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true]
+            if locked { user["CGSSessionScreenIsLocked"] = true }
+            return user
+        }
+        XCTAssertEqual(LockedUseSession.console(users: [user(41, locked: true), user(42, locked: false)], userID: 501, auditSessionID: 42), unlocked)
+        XCTAssertEqual(LockedUseSession.console(users: [user(42, locked: true)], userID: 501, auditSessionID: 42), locked)
+        XCTAssertEqual(LockedUseSession.console(users: [user(41, locked: false)], userID: 501, auditSessionID: 42).state, .unavailable)
+        XCTAssertEqual(LockedUseSession.console(users: [], userID: 501, auditSessionID: 42).state, .unavailable)
+    }
 }

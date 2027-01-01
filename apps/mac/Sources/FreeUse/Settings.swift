@@ -10,8 +10,15 @@ struct SettingsPage: View {
                     Row(symbol: "cursorarrow.motionlines", title: "Show the agent’s cursor", note: "Watch where an agent clicks in your apps.") {
                         Toggle("Show the agent’s cursor", isOn: Binding(get: { model.cursor }, set: { model.change(.cursor($0)) })).disabled(!model.hasMacApps)
                     }
-                    Row(symbol: "display.2", title: "Agent Display", badge: "Experimental", note: "Agents can move windows to an extra screen that you don’t see.", last: true) {
+                    Row(symbol: "display.2", title: "Agent Display", badge: "Experimental", note: "Agents can move windows to an extra screen that you don’t see.") {
                         Toggle("Agent Display", isOn: Binding(get: { model.agentDisplay }, set: { model.change(.agentDisplay($0)) })).disabled(!model.hasMacApps)
+                    }
+                    Row(symbol: "lock.display", title: "Use apps while the Mac is locked", note: whileLocked, last: true) {
+                        if model.lockedUseWaits == nil, let missing = model.lockedUse?.missing.first {
+                            Button("Allow") { NSWorkspace.shared.open(Self.guardian(missing)) }.buttonStyle(PillStyle(width: 76, height: 30)).accessibilityLabel("Allow FreeUse Guardian")
+                        }
+                        Toggle("Use apps while the Mac is locked", isOn: Binding(get: { model.lockedUseWaits ?? model.lockedUse?.on ?? false }, set: { model.useWhileLocked($0) }))
+                            .disabled(model.lockedUse == nil || model.lockedUseWaits != nil)
                     }
                 }
                 if model.hasMacApps { Group("Permissions from macOS") {
@@ -36,6 +43,19 @@ struct SettingsPage: View {
             .padding(.horizontal, 40).padding(.top, 14).padding(.bottom, 24)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private var whileLocked: String {
+        guard model.lockedUseWaits == nil else { return "macOS asks for your password." }
+        guard let state = model.lockedUse else { return "This build of FreeUse can’t. Its README says how to add it." }
+        if !state.on || state.works && !state.outdated { return "Behind a cover. It locks again when someone touches the mouse or keyboard." }
+        if let missing = state.missing.first { return "Turn on FreeUse Guardian under \(missing == "accessibility" ? "Accessibility" : "Input Monitoring")." }
+        if state.outdated { return "FreeUse has changed. Turn this off and on again." }
+        return model.missing.isEmpty ? "Doesn’t work right now. Turn this off and on again." : "Needs both permissions below."
+    }
+
+    static func guardian(_ missing: String) -> URL {
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + (missing == "accessibility" ? "Accessibility" : "ListenEvent"))!
     }
 
     private var server: String {

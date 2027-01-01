@@ -9,6 +9,8 @@ private final class FakeHelper: Helping {
     var saved: [[String: Any]] = []
     var beforeSave: () async -> Void = {}
     var error: HelperError?
+    var switched: [Bool] = []
+    var refusal: HelperError?
 
     init(_ change: (inout Policy) -> Void = { _ in }) {
         var policy = Policy(revision: "0", appsOn: true, tabsOn: true, pausedUntil: 0, appsPaused: false, tabsPaused: false, allow: ["com.example.One"], cursor: true, agentDisplay: false)
@@ -34,6 +36,11 @@ private final class FakeHelper: Helping {
                 if let off = patch["tabsPaused"] as? Bool { $0.tabsPaused = off }
             }
             return Saved(policy: status.policy) as! T
+        case "lockedUse":
+            switched.append(details["on"] as! Bool)
+            if let refusal { throw refusal }
+            checks.lockedUse?.on = switched.last!
+            return Done() as! T
         default: return Done() as! T
         }
     }
@@ -149,6 +156,27 @@ final class ModelTests: XCTestCase {
         await settle { model.pending == nil }
         XCTAssertEqual(helper.status.policy.pausedUntil, -1)
         XCTAssertTrue(model.paused)
+    }
+
+    func testUsingALockedMacIsWhatWasReallyInstalled() async {
+        let (model, helper, approval) = await make()
+        XCTAssertNil(model.lockedUse, "this build can’t")
+        helper.checks.lockedUse = LockedUse(on: false, works: false, outdated: false, missing: [])
+        await model.check()
+        helper.refusal = .refused("Not done")
+        model.useWhileLocked(true)
+        XCTAssertEqual(model.lockedUseWaits, true)
+        model.useWhileLocked(false)
+        await settle { model.lockedUseWaits == nil }
+        XCTAssertEqual(helper.switched, [true], "one at a time")
+        XCTAssertEqual(model.lockedUse?.on, false)
+        XCTAssertEqual(model.note, "Not done")
+        helper.refusal = nil
+        model.useWhileLocked(true)
+        await settle { model.lockedUseWaits == nil }
+        XCTAssertEqual(model.lockedUse?.on, true)
+        XCTAssertNil(model.note)
+        XCTAssertEqual(approval.reasons, [], "macOS asks for the password itself")
     }
 
     func testAppsThatCanNeverBeAllowedAreNotEvenAsked() async {

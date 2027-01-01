@@ -40,15 +40,20 @@ final class LockedUseReturnAllowanceTests: XCTestCase {
         }
     }
     func testOrderingTargetAndPairDeadline() {
-        for i in 0..<4 {
+        for i in 1..<4 {
             var g = gate()
-            if i == 0 { XCTAssertFalse(send(&g, down: false)) }
-            else {
-                XCTAssertTrue(send(&g))
-                XCTAssertFalse(send(&g, down: i == 1, target: i == 2 ? 21 : 20, now: i == 3 ? 2.25 : 2.01))
-            }
+            XCTAssertTrue(send(&g))
+            XCTAssertFalse(send(&g, down: i == 1, target: i == 2 ? 21 : 20, now: i == 3 ? 2.25 : 2.01))
             XCTAssertFalse(send(&g, down: false, now: 2.02))
         }
+    }
+    func testReleaseWhosePressMacOSHidPassesOnceAndOnlyWithTheTag() {
+        var g = gate()
+        XCTAssertFalse(send(&g, down: false, tag: 0)); XCTAssertFalse(send(&g, down: false, sender: 11))
+        XCTAssertTrue(send(&g, down: false))
+        XCTAssertFalse(send(&g, down: false)); XCTAssertFalse(send(&g))
+        var other = gate(); XCTAssertFalse(send(&other, down: false, code: 37)); XCTAssertFalse(send(&other, down: false))
+        var late = gate(); XCTAssertFalse(send(&late, down: false, now: 6))
     }
     func testTakeoverRevokesBothPairsAndOldBootstrapHasNoReturn() throws {
         var g = gate(); g.revoke(); XCTAssertFalse(send(&g))

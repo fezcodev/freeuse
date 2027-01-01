@@ -22,6 +22,6 @@ public enum LockedUseSigningIdentity {
 
     public static func brokerRequirement() throws -> String {
         let peer = try current()
-        return "identifier \"dev.opencomputeruse.locked-use.broker\" and anchor apple generic and certificate leaf[subject.OU] = \"\(peer.teamIdentifier!)\""
+        return "identifier \"com.fezcodev.freeuse.locked-use.broker\" and anchor apple generic and certificate leaf[subject.OU] = \"\(peer.teamIdentifier!)\""
     }
 }

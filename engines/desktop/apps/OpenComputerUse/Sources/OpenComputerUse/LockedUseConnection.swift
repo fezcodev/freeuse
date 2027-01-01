@@ -7,7 +7,7 @@ import os
 /// acquire a lease; inventory, diagnostics and protocol discovery do not unlock.
 final class LockedUseConnection: @unchecked Sendable {
     private let mutex = NSLock()
-    private let logger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "AgentRecovery")
+    private let logger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "AgentRecovery")
     private let clientSocket: Int32
     private let prepareDisplay: () -> LockedUseDisplayHold?
     private let connectForAcquisition: (Int32) throws -> LockedUseIPCClient
@@ -21,13 +21,29 @@ final class LockedUseConnection: @unchecked Sendable {
     private var validationLease: UUID?
     private var recoveryProbeStarted = false
     private var displayHold: LockedUseDisplayHold?
-    private let preflightLogger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "DisplayPreflight")
+    private let preflightLogger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "DisplayPreflight")
     private let recoveryDeadline = LockedUseRecoveryDeadline {
         // Exit our own automation agent, not the Guardian/watchdog or a user
         // application. Root still requires observed lock and unlock-work drain
         // before either shield can be released.
         fputs("Locked Use recovery deadline expired; stopping automation agent.\n", stderr)
         _exit(70)
+    }
+
+    private static let lockedAgain = "The Mac was locked again. Try once more. If that fails, someone used the mouse or keyboard, and agents have to wait until the user has logged in."
+
+    /// FreeUse runs one engine for each session, and the engine is its own client. The service sees which
+    /// program that is at the other end of this socket pair, which stays open as long as the process lives.
+    static func serve(_ server: StdioMCPServer) {
+        var pair: [Int32] = [-1, -1]
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { return }
+        for descriptor in pair { _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC) }
+        let connection = LockedUseConnection(clientSocket: pair[0])
+        server.useScreen = { body in
+            guard FileManager.default.fileExists(atPath: LockedUseIPCEndpoint.observer.path) else { return try body() }
+            return try connection.perform(body)
+        }
+        server.turnEnded = { connection.end() }
     }
 
     init(
@@ -47,13 +63,17 @@ final class LockedUseConnection: @unchecked Sendable {
 
     func perform<T>(_ body: () throws -> T) throws -> T {
         let session = LockedUseSession.current()
-        mutex.lock(); let needsRecovery = stopped && lease == nil; mutex.unlock()
-        if session.state == .unlocked, needsRecovery || FileManager.default.fileExists(atPath: LockedUseIPCEndpoint.observer.path) {
-            _ = try observeManualUnlock()
+        mutex.lock(); let idle = lease == nil; mutex.unlock()
+        if idle {
+            // Tells the service that the user has logged in. A broken service must not cost the user the
+            // app control of an unlocked Mac: each action checks by itself whose screen it is.
+            if session.state == .unlocked { _ = try? observeManualUnlock() }
+            // Without a lease, only the service knows whether an agent may use the locked Mac again.
+            mutex.lock(); stopped = false; mutex.unlock()
         }
         if session.state == .locked { try acquire(session: session) }
         mutex.lock()
-        guard !stopped && !clientDisconnected else { mutex.unlock(); throw ComputerUseError.stateUnavailable("Locked Use stopped. Unlock the Mac normally before starting another session.") }
+        guard !stopped && !clientDisconnected else { mutex.unlock(); throw ComputerUseError.stateUnavailable(Self.lockedAgain) }
         let scoped = lease != nil
         inFlight = true
         mutex.unlock()
@@ -68,7 +88,7 @@ final class LockedUseConnection: @unchecked Sendable {
     }
 
     private static func prepareDisplay() -> LockedUseDisplayHold? {
-        let logger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "DisplayPreflight")
+        let logger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "DisplayPreflight")
         let hold = LockedUseDisplayHold(logger: logger)
         _ = LockedUseDisplayPreflight(logger: logger).wakeForAcquisition()
         let observer = LockedUseDisplayReleaseObserver()
@@ -90,7 +110,11 @@ final class LockedUseConnection: @unchecked Sendable {
         guard !cancelled else {
             throw ComputerUseError.stateUnavailable("Computer Use client disconnected during display preparation.")
         }
-        let connection = try connectForAcquisition(clientSocket)
+        let connection: LockedUseIPCClient
+        do { connection = try connectForAcquisition(clientSocket) }
+        catch {
+            throw ComputerUseError.stateUnavailable("The Mac is locked, and FreeUse's service does not answer this build of FreeUse. The user can check it with: freeuse locked-use status")
+        }
         let reply = try connection.request(.init(operation: recoveryProbe ? .beginRecoveryProbe : .begin, session: session))
         let now = ProcessInfo.processInfo.systemUptime
         let startupDeadline = reply.startupDeadline ?? now + LockedUseStateMachine.unlockTimeout
@@ -99,7 +123,8 @@ final class LockedUseConnection: @unchecked Sendable {
               startupDeadline <= now + LockedUseStateMachine.validationUnlockTimeout,
               let lease = reply.leaseID, let token = reply.token else {
             connection.close()
-            throw ComputerUseError.stateUnavailable("Locked Use is unavailable. Enable and validate it in Open Computer Use settings.")
+            if ![.idle, .awaitingManualUnlock].contains(reply.phase) { throw LockedUseActionScope.screenInUse }
+            throw ComputerUseError.stateUnavailable("The Mac is locked. If someone used the mouse or keyboard since it was locked, agents have to wait until the user has logged in. Otherwise try again in a few seconds.")
         }
         mutex.lock()
         broker = connection; self.lease = lease; displayHold = pendingHold
@@ -115,11 +140,11 @@ final class LockedUseConnection: @unchecked Sendable {
             let child = Process()
             // The installer fixes this location; caller arguments cannot select
             // another guardian or executable while holding a capability.
-            child.executableURL = URL(fileURLWithPath: "/Library/Application Support/OpenComputerUse/LockedUse/OCU Guardian.app/Contents/MacOS/OCUGuardian")
+            child.executableURL = URL(fileURLWithPath: "/Library/Application Support/FreeUse/LockedUse/FreeUse Guardian.app/Contents/MacOS/OCUGuardian")
             child.arguments = ["--broker-guardian"]
             let input = Pipe()
             child.standardInput = input
-            let directory = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/OpenComputerUse/LockedUse", isDirectory: true)
+            let directory = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/FreeUse/LockedUse", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let logURL = directory.appendingPathComponent(UUID().uuidString + ".jsonl")
             let logFD = open(logURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -148,7 +173,7 @@ final class LockedUseConnection: @unchecked Sendable {
     private func validateAction() throws {
         mutex.lock(); let connection = broker; let lease = lease; let denied = stopped || clientDisconnected; mutex.unlock()
         guard !denied, let connection, let lease else {
-            throw ComputerUseError.stateUnavailable("Locked Use lease is no longer active.")
+            throw ComputerUseError.stateUnavailable(Self.lockedAgain)
         }
         let reply = try connection.request(.init(operation: .action, leaseID: lease, session: .current()))
         receive(reply)

@@ -34,18 +34,22 @@ public enum LockedUseActionScope {
         storage.lock.lock(); let validator = storage.validator; storage.lock.unlock()
         if let validator { try validator() }
         else if FileManager.default.fileExists(atPath: LockedUseIPCEndpoint.observer.path) {
-            // An unscoped caller must not use a desktop temporarily unlocked
-            // for another client. Refuse on unavailable or untrusted Broker.
-            // It answers only programs signed by its own maker.
-            guard let requirement = try? LockedUseSigningIdentity.brokerRequirement() else {
-                throw ComputerUseError.stateUnavailable("FreeUse cannot use apps while Locked Use of Open Computer Use is installed on this Mac. Remove it first: `open-computer-use locked-use disable` in Terminal, with the Mac unlocked.")
-            }
-            let observer = try LockedUseIPCClient(endpoint: .observer, brokerRequirement: requirement)
-            defer { observer.close() }
-            let status = try observer.request(.init(operation: .status))
-            guard status.phase == .idle || status.phase == .awaitingManualUnlock else {
-                throw ComputerUseError.stateUnavailable("Locked Use belongs to another connection; GUI access is unavailable.")
-            }
+            // An unscoped caller must not use a desktop temporarily unlocked for another client.
+            try requireUsersOwnScreen(phase: {
+                let observer = try LockedUseIPCClient(endpoint: .observer, brokerRequirement: LockedUseSigningIdentity.brokerRequirement())
+                defer { observer.close() }
+                return try observer.request(.init(operation: .status)).phase
+            }, guardsRun: LockedUseGuards.areRunning)
         }
+        else if LockedUseGuards.openComputerUseIsInstalled(), LockedUseGuards.areRunning() { throw screenInUse }
+    }
+
+    public static let screenInUse = ComputerUseError.stateUnavailable("The Mac is locked, and another agent is using it. Only one can at a time: try again in a minute.")
+
+    /// The service may be broken, or answer only a differently signed build. That must not cost the user the
+    /// app control of an unlocked Mac, so then the guard processes decide.
+    static func requireUsersOwnScreen(phase: () throws -> LockedUseStateMachine.Phase, guardsRun: () -> Bool) throws {
+        let usable = (try? phase()).map { $0 == .idle || $0 == .awaitingManualUnlock } ?? !guardsRun()
+        guard usable else { throw screenInUse }
     }
 }

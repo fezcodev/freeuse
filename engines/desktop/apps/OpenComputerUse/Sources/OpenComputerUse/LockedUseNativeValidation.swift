@@ -8,9 +8,9 @@ import os
 /// Fixed real GUI target; no host-supplied app, index, image or "passed" flag.
 enum LockedUseNativeValidation {
     static func run(probe: LockedUseKeychainProbe) throws {
-        let logger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "NativeValidation")
+        let logger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "NativeValidation")
         logger.notice("fixtureValidationStarted")
-        let identifier = "dev.opencomputeruse.locked-use.fixture.dev"
+        let identifier = "com.fezcodev.freeuse.locked-use.fixture.dev"
         let apps = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
         guard apps.count == 1, let path = apps.first?.bundleURL,
               let team = try LockedUseSigningIdentity.current().teamIdentifier else {

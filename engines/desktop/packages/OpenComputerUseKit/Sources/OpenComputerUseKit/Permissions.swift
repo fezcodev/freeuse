@@ -115,7 +115,7 @@ public enum PermissionSupport {
     public static let bundleIdentifier = "com.ifuryst.opencomputeruse"
     public static let developmentBundleDisplayName = "Open Computer Use (Dev)"
     public static let developmentBundleIdentifier = "com.ifuryst.opencomputeruse.dev"
-    private static let freeUseBundleIdentifier = "com.fezcodev.freeuse.open-computer-use"
+    public static let freeUseBundleIdentifier = "com.fezcodev.freeuse.open-computer-use"
 
     public static func currentBundleDisplayName(bundle: Bundle = .main) -> String {
         let displayName = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String

@@ -19,7 +19,7 @@ enum LockScreenInteractor {
         let status = IOPMAssertionDeclareUserActivity("Open Computer Use protected lock UI" as CFString,
             kIOPMUserActiveLocal, &activity)
         if activity != 0 { _ = IOPMAssertionRelease(activity) }
-        let logger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "UnlockTrigger")
+        let logger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "UnlockTrigger")
         logger.notice("displayWakeReturned status=\(status, privacy: .public) authenticationRequested=false")
         guard status == kIOReturnSuccess else { return false }
         let began = ProcessInfo.processInfo.systemUptime

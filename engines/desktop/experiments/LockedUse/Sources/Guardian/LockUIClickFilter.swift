@@ -4,14 +4,14 @@ import OpenComputerUseKit
 import os
 
 func recordLockUIClickAdmission(filter: String, type: CGEventType) {
-    let logger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "LockUIClickFilter")
+    let logger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "LockUIClickFilter")
     let button = type == .leftMouseDown ? "down" : "up"
     logger.notice("clickAdmitted filter=\(filter, privacy: .public) type=\(button, privacy: .public)")
 }
 
 extension LockedUseClickAllowance {
     mutating func accepts(_ event: CGEvent, type: CGEventType, filter: String) -> Bool {
-        let logger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "LockUIClickFilter")
+        let logger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "LockUIClickFilter")
         func reject(_ reason: String) -> Bool {
             logger.notice("clickRejected filter=\(filter, privacy: .public) reason=\(reason, privacy: .public)")
             return false
@@ -49,7 +49,7 @@ extension LockedUseReturnAllowance {
             repeated: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
             modified: !event.flags.intersection(modifiers).isEmpty,
             session: LockedUseSession.current(), now: ProcessInfo.processInfo.systemUptime)
-        let logger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "LockUIClickFilter")
+        let logger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "LockUIClickFilter")
         if accepted {
             let button = type == .keyDown ? "down" : "up"
             logger.notice("returnAdmitted filter=\(filter, privacy: .public) type=\(button, privacy: .public)")

@@ -44,6 +44,7 @@ enum OpenComputerUseMain {
         case .mcp:
             let service = ComputerUseService()
             let server = StdioMCPServer(service: service)
+            if PermissionSupport.isFreeUse { LockedUseConnection.serve(server) }
             if VisualCursorSupport.isEnabled {
                 try MainActor.assumeIsolated {
                     try MCPAppRuntime.run(server: server)

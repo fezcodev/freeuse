@@ -86,7 +86,7 @@ test('the browser check needs the FreeUse extension', async t => {
   const { file, program } = scratch(t, { tabs });
   const answers = body => asker(helper(file, { browser: program('browser', body) }))('checks');
   const info = name => `echo '{"result":{"metadata":{"nativeHostName":"${name}"}}}'`;
-  assert.deepEqual((await answers(info('dev.fezco.freeuse'))).ok, { accessibility: null, screenshots: null, browser: true });
+  assert.deepEqual((await answers(info('dev.fezco.freeuse'))).ok, { accessibility: null, screenshots: null, browser: true, lockedUse: null });
   assert.equal((await answers(info('another.host'))).ok.browser, false);
   assert.equal((await answers('exit 1')).ok.browser, false);
 });
@@ -94,8 +94,25 @@ test('the browser check needs the FreeUse extension', async t => {
 test('macOS permissions come from the engine itself; no answer stays unknown', { skip: !mac }, async t => {
   const { dir, file, program } = scratch(t, { apps: { engine: 'open-computer-use', allow: ['com.example.App'] } });
   const checks = async body => (await asker(helper(file, { agents: dir, engine: program('engine', body) }))('checks')).ok;
-  assert.deepEqual(await checks(`echo '{"accessibilityTrusted":true,"screenCaptureGranted":false}'`), { accessibility: true, screenshots: false, browser: null });
-  assert.deepEqual(await checks('exit 1'), { accessibility: null, screenshots: null, browser: null });
+  assert.deepEqual(await checks(`echo '{"accessibilityTrusted":true,"screenCaptureGranted":false}'`), { accessibility: true, screenshots: false, browser: null, lockedUse: null });
+  assert.deepEqual(await checks('exit 1'), { accessibility: null, screenshots: null, browser: null, lockedUse: null });
+});
+
+test('tells whether apps work on the locked Mac, and why a change of it failed', { skip: !mac }, async t => {
+  const { dir, file, program } = scratch(t, { apps: { engine: 'open-computer-use', allow: ['com.example.App'] } });
+  const ask = body => asker(helper(file, { agents: dir, engine: program('engine', body) }));
+  const locked = async status => (await ask(`[ "$1" = doctor ] && echo '{}' || echo '${JSON.stringify(status)}'`)('checks')).ok.lockedUse;
+  const off = { pluginInstalled: false, brokerInstalled: false, available: false };
+  assert.equal(await locked(off), null);
+  assert.deepEqual(await locked({ ...off, bundledPluginVersion: '2' }), { on: false, works: false, outdated: false, missing: [] });
+  assert.deepEqual(await locked({ pluginInstalled: true, brokerInstalled: true, available: false, installedPluginVersion: '1', bundledPluginVersion: '2', guardianAccessibility: true, guardianInputMonitoring: false }),
+    { on: true, works: false, outdated: true, missing: ['inputMonitoring'] });
+  assert.equal((await locked({ ...off, pluginInstalled: true })).on, true, 'also what is only left over can be removed');
+  const change = body => ask(body)('lockedUse', { on: true });
+  assert.deepEqual((await change('[ "$*" = "locked-use enable" ]')).ok, {});
+  assert.deepEqual((await change('echo "0:9: execution error: User canceled. (-128)" >&2; echo "Not completed." >&2; exit 1')).ok, {});
+  assert.equal((await change('echo "0:9: execution error: Not done: It is there already. (1)" >&2; echo "Not completed." >&2; exit 1')).error, 'Not done: It is there already.');
+  assert.equal((await change('echo "Unlock the Mac first." >&2; exit 1')).error, 'Unlock the Mac first.');
 });
 
 test('finds the service that runs exactly this configuration', { skip: !mac }, t => {

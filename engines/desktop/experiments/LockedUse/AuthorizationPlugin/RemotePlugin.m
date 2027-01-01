@@ -20,7 +20,7 @@
 
 extern int32_t ocu_verify_broker_task(const void *auditToken, const char *team);
 
-static const char *socketPath = "/Library/Application Support/OpenComputerUse/LockedUse/run/plugin.sock";
+static const char *socketPath = "/Library/Application Support/FreeUse/LockedUse/run/plugin.sock";
 static double monotonic(void) {
     struct timespec value;
     if (clock_gettime(CLOCK_MONOTONIC, &value) != 0) return -1;
@@ -55,7 +55,7 @@ static bool verifyBroker(int fd) {
     OCUPeerIdentity peer;
     if (ocu_copy_peer_identity(fd, &peer) != 0 || peer.effective_user_id != 0) return false;
     int32_t taskStatus = ocu_verify_broker_task(peer.audit_token, OCU_SIGNING_TEAM);
-    os_log_t taskLogger = os_log_create("dev.opencomputeruse.locked-use", "AuthorizationMechanism");
+    os_log_t taskLogger = os_log_create("com.fezcodev.freeuse.locked-use", "AuthorizationMechanism");
     os_log_with_type(taskLogger, OS_LOG_TYPE_DEFAULT, "brokerTaskVerification status=%{public}d", taskStatus);
     // Older systems retain the legacy verifier. A modern failure never falls
     // back to a weaker identifier-only or on-disk check.
@@ -66,8 +66,8 @@ static bool verifyBroker(int fd) {
     SecRequirementRef requirement = NULL;
     SecStaticCodeRef staticCode = NULL;
     CFDictionaryRef info = NULL;
-    CFStringRef text = CFSTR("identifier \"dev.opencomputeruse.locked-use.broker\" and anchor apple generic and certificate leaf[subject.OU] = \"" OCU_SIGNING_TEAM "\"");
-    os_log_t logger = os_log_create("dev.opencomputeruse.locked-use", "AuthorizationMechanism");
+    CFStringRef text = CFSTR("identifier \"com.fezcodev.freeuse.locked-use.broker\" and anchor apple generic and certificate leaf[subject.OU] = \"" OCU_SIGNING_TEAM "\"");
+    os_log_t logger = os_log_create("com.fezcodev.freeuse.locked-use", "AuthorizationMechanism");
     OSStatus guestStatus = SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)attributes, kSecCSDefaultFlags, &guest);
     OSStatus requirementStatus = errAuthorizationInternal, validityStatus = errAuthorizationInternal;
     OSStatus staticStatus = errAuthorizationInternal, infoStatus = errAuthorizationInternal;
@@ -161,7 +161,7 @@ static OSStatus mechanismInvoke(AuthorizationMechanismRef ref) {
     if (!ref) return errAuthorizationInvalidRef;
     @autoreleasepool {
         OCUMechanism *mechanism = (__bridge OCUMechanism *)ref;
-        os_log_t logger = os_log_create("dev.opencomputeruse.locked-use", "AuthorizationMechanism");
+        os_log_t logger = os_log_create("com.fezcodev.freeuse.locked-use", "AuthorizationMechanism");
         os_log_with_type(logger, OS_LOG_TYPE_DEFAULT, "mechanismInvoked");
         [mechanism.mutex lock];
         if (mechanism.cancelled || mechanism.invoked) {
@@ -173,18 +173,18 @@ static OSStatus mechanismInvoke(AuthorizationMechanismRef ref) {
             // only on success: grant this load-check right, never a session
             // unlock right or reusable credential. Remote still requires a
             // guard-bound Broker permit; this mechanism is not its fallback.
-            const char marker[] = "OCULockAuth-loaded-v1";
+            const char marker[] = "FreeUseLockAuth-loaded-v1";
             AuthorizationValue value = {.length = sizeof(marker), .data = (void *)marker};
             OSStatus markerStatus = mechanism.plugin.callbacks->SetContextValue
                 ? mechanism.plugin.callbacks->SetContextValue(mechanism.engine,
-                    "dev.opencomputeruse.locked-use.load-check", kAuthorizationContextFlagExtractable, &value)
+                    "com.fezcodev.freeuse.locked-use.load-check", kAuthorizationContextFlagExtractable, &value)
                 : errAuthorizationInternal;
             auditinfo_addr_t audit = {0};
             if (markerStatus == errAuthorizationSuccess && getaudit_addr(&audit, sizeof(audit)) == 0) {
                 uint32_t session = (uint32_t)audit.ai_asid;
                 AuthorizationValue sessionValue = {.length = sizeof(session), .data = &session};
                 (void)mechanism.plugin.callbacks->SetContextValue(mechanism.engine,
-                    "dev.opencomputeruse.locked-use.load-check.audit-session", kAuthorizationContextFlagExtractable, &sessionValue);
+                    "com.fezcodev.freeuse.locked-use.load-check.audit-session", kAuthorizationContextFlagExtractable, &sessionValue);
             }
             OSStatus result = mechanism.plugin.callbacks->SetResult(mechanism.engine,
                 markerStatus == errAuthorizationSuccess ? kAuthorizationResultAllow : kAuthorizationResultDeny);

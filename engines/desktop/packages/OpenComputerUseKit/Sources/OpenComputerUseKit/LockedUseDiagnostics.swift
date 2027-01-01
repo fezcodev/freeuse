@@ -2,6 +2,7 @@ import ApplicationServices
 import CoreGraphics
 import Darwin
 import Foundation
+import IOKit
 import Security
 
 public struct LockedUseSession: Equatable, Codable, Sendable {
@@ -24,6 +25,21 @@ public struct LockedUseSession: Equatable, Codable, Sendable {
             return .init(state: .unavailable, userID: nil, auditSessionID: nil)
         }
         return from(dictionary: CGSessionCopyCurrentDictionary() as? [String: Any], effectiveUserID: geteuid(), securitySessionID: sessionID)
+    }
+
+    /// The same session as the window server registers it for the whole Mac. A root service, which has no
+    /// session of its own, can read this too, also when nothing in the session runs any more.
+    public static func console(userID: UInt32, auditSessionID: UInt32) -> LockedUseSession {
+        let root = IORegistryGetRootEntry(kIOMainPortDefault)
+        defer { IOObjectRelease(root) }
+        let users = IORegistryEntryCreateCFProperty(root, "IOConsoleUsers" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? [[String: Any]]
+        return console(users: users ?? [], userID: userID, auditSessionID: auditSessionID)
+    }
+
+    static func console(users: [[String: Any]], userID: UInt32, auditSessionID: UInt32) -> LockedUseSession {
+        from(dictionary: users.first { unsignedNumber($0["kCGSSessionAuditIDKey"]) == auditSessionID },
+             effectiveUserID: userID, securitySessionID: auditSessionID)
     }
 
     static func from(dictionary: [String: Any]?, effectiveUserID: UInt32, securitySessionID: UInt32?) -> LockedUseSession {
@@ -94,7 +110,7 @@ public struct LockedUseDiagnostics: Codable, Sendable {
     public static func current() -> LockedUseDiagnostics {
         let pluginsPath = "/Library/Security/SecurityAgentPlugins"
         let entries = (try? FileManager.default.contentsOfDirectory(atPath: pluginsPath)) ?? []
-        let ownPlugin = "OCULockAuth.bundle"
+        let ownPlugin = "FreeUseLockAuth.bundle"
         let others = entries.filter { $0.hasSuffix(".bundle") && $0 != ownPlugin && $0 != "OCULockProbe.bundle" }.sorted()
         let configuration = try? LockedUseBrokerConfiguration.loadInstalled()
         let policyIntact = (try? LockedUseAuthorizationRules.installedRulesObserved()) == true
@@ -121,14 +137,14 @@ public struct LockedUseDiagnostics: Codable, Sendable {
             session: .current(), accessibility: AXIsProcessTrusted(),
             screenRecording: CGPreflightScreenCaptureAccess(), inputMonitoring: CGPreflightListenEventAccess(),
             installedPluginVersion: Bundle(url: URL(fileURLWithPath: pluginsPath + "/" + ownPlugin))?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-            bundledPluginVersion: Bundle(url: Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/LockedUse/OCULockAuth.bundle"))?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+            bundledPluginVersion: Bundle(url: Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/LockedUse/FreeUseLockAuth.bundle"))?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
             pluginInstalled: entries.contains(ownPlugin),
-            brokerInstalled: FileManager.default.fileExists(atPath: "/Library/Application Support/OpenComputerUse/LockedUse/OCULockService"),
+            brokerInstalled: FileManager.default.fileExists(atPath: "/Library/Application Support/FreeUse/LockedUse/OCULockService"),
             guardianAccessibility: guardianPermissions["accessibility"],
             guardianInputMonitoring: guardianPermissions["inputMonitoring"],
             otherAuthorizationPlugins: others,
             blockers: available ? [] : [
-                "Run ocu locked-use enable and complete permissions for Open Computer Use and OCU Guardian. Installation, client approval, signed components and authentication policy must be intact."
+                "Run freeuse locked-use enable at the Mac, and allow FreeUse and FreeUse Guardian in System Settings. Installation, client approval, signed components and authentication policy must be intact."
             ]
         )
     }
@@ -136,7 +152,7 @@ public struct LockedUseDiagnostics: Codable, Sendable {
     private static func installedGuardianPermissions() -> [String: Bool] {
         // Called only after strict installed-component signature verification.
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/Library/Application Support/OpenComputerUse/LockedUse/OCU Guardian.app/Contents/MacOS/OCUGuardian")
+        process.executableURL = URL(fileURLWithPath: "/Library/Application Support/FreeUse/LockedUse/FreeUse Guardian.app/Contents/MacOS/OCUGuardian")
         process.arguments = ["--permission-status"]
         let pipe = Pipe()
         process.standardOutput = pipe
@@ -160,13 +176,13 @@ public struct LockedUseDiagnostics: Codable, Sendable {
 
     public static func versionAdvice(installed: String?, bundled: String?) -> String? {
         guard let installed, let bundled, !installed.isEmpty, !bundled.isEmpty, installed != bundled else { return nil }
-        return "Installed Locked Use components differ from this OCU app. Updating OCU does not update system components. Run ocu locked-use disable, then ocu locked-use enable to reinstall; incomplete tasks must finish recovery first."
+        return "The installed lock screen parts differ from this FreeUse build, and an update does not replace them. Run freeuse locked-use disable, then freeuse locked-use enable."
     }
 
     public var summary: String {
         "Locked Use: stage=\(stage), enabled=\(enabled), available=\(available), session=\(session.state.rawValue)\n"
             + "Client approved: \(clientApproved), authentication policy intact: \(authenticationPolicyIntact)\n"
-            + "Open Computer Use: Accessibility=\(accessibility), Screen Recording=\(screenRecording)\n"
+            + "FreeUse: Accessibility=\(accessibility), Screen Recording=\(screenRecording)\n"
             + "Guardian: Accessibility=\(guardianAccessibility.map(String.init) ?? "unknown"), Input Monitoring=\(guardianInputMonitoring.map(String.init) ?? "unknown")\n"
             + "Authorization plugin: installed=\(installedPluginVersion ?? "unknown"), bundled=\(bundledPluginVersion ?? "unknown")\n"
             + (Self.versionAdvice(installed: installedPluginVersion, bundled: bundledPluginVersion).map { $0 + "\n" } ?? "")
@@ -190,7 +206,7 @@ func requireUsableComputerUseSession(_ session: LockedUseSession = .current()) t
         return
     case .locked:
         throw ComputerUseError.stateUnavailable(PermissionSupport.isFreeUse
-            ? "The Mac is locked. FreeUse can use apps only while it is unlocked."
+            ? "The Mac is locked, and FreeUse is not set up to use apps on a locked Mac. Only the user can change that, at the Mac."
             : "The Mac is locked and this GUI request has no active Locked Use lease. Enable and validate Locked Use in the signed app, or unlock normally; run `ocu locked-use status --json` for diagnostics.")
     case .unavailable:
         throw ComputerUseError.stateUnavailable("No completed GUI session for the current console user is available. Computer Use cannot operate a login, switched-user, or unknown session.")

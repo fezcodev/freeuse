@@ -13,7 +13,7 @@ public enum LockedUseIPCEndpoint: String, Sendable {
         return responseTimeout
     }
     public var path: String {
-        "/Library/Application Support/OpenComputerUse/LockedUse/run/\(rawValue).sock"
+        "/Library/Application Support/FreeUse/LockedUse/run/\(rawValue).sock"
     }
 }
 

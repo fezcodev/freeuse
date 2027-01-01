@@ -10,6 +10,10 @@ WINDOW := .build/app/FreeUse.app
 # to its signature: with one certificate they outlast a rebuild, with the ad hoc default they do not.
 CODESIGN_IDENTITY ?= -
 
+# 1 adds the parts that can use apps on a locked Mac. They need an Apple certificate as CODESIGN_IDENTITY, and do
+# nothing until someone installs them at the Mac with "freeuse locked-use enable" or in the FreeUse app.
+LOCKED_USE ?= 0
+
 # A program whose signing failed must not count as built.
 .DELETE_ON_ERROR:
 .PHONY: build browser desktop app icon test-native
@@ -22,15 +26,33 @@ ifeq ($(OS),Darwin)
 build: app
 # Only a changed engine is built again, because macOS then asks for its permissions again.
 ENGINE := $(APP)/Contents/MacOS/open-computer-use
+NEXT := .build/next/FreeUse.app
 desktop: $(ENGINE)
+ifeq ($(LOCKED_USE),1)
+$(ENGINE): $(shell find engines/desktop/experiments/LockedUse engines/desktop/scripts/locked-use.sh -type f -not -name '.*')
+# An engine that was built without these parts counts as old.
+ifeq ($(wildcard $(APP)/Contents/Resources/LockedUse),)
+$(ENGINE): FORCE
+FORCE:
+endif
+endif
 $(ENGINE): $(shell find engines/desktop/Package.swift engines/desktop/Package.resolved engines/desktop/packages engines/desktop/apps/OpenComputerUse apps/mac/FreeUse.icns -type f -not -path '*/Tests/*' -not -name '.*')
 	swift build --package-path engines/desktop -c release --product OpenComputerUse
+# Built and signed beside the old one. macOS can take away the permissions as soon as an unsigned engine asks for
+# them, and the FreeUse app starts the engine every few seconds.
+	rm -rf "$(NEXT)"
+	mkdir -p "$(NEXT)/Contents/MacOS" "$(NEXT)/Contents/Resources"
+	cp engines/desktop/apps/OpenComputerUse/FreeUse-Info.plist "$(NEXT)/Contents/Info.plist"
+	cp apps/mac/FreeUse.icns "$(NEXT)/Contents/Resources/"
+	cp "$$(swift build --package-path engines/desktop -c release --show-bin-path)/OpenComputerUse" "$(NEXT)/Contents/MacOS/open-computer-use"
+ifeq ($(LOCKED_USE),1)
+	engines/desktop/scripts/locked-use.sh "$(NEXT)" "$(CODESIGN_IDENTITY)"
+else
+	codesign --force --sign "$(CODESIGN_IDENTITY)" "$(NEXT)"
+endif
 	rm -rf "$(APP)" "$(OUT)/open-computer-use"
-	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
-	cp engines/desktop/apps/OpenComputerUse/FreeUse-Info.plist "$(APP)/Contents/Info.plist"
-	cp apps/mac/FreeUse.icns "$(APP)/Contents/Resources/"
-	cp "$$(swift build --package-path engines/desktop -c release --show-bin-path)/OpenComputerUse" "$(ENGINE)"
-	codesign --force --sign "$(CODESIGN_IDENTITY)" "$(APP)"
+	mv "$(NEXT)" "$(APP)"
+	rmdir "$(dir $(NEXT))"
 
 app:
 	rm -rf "$(WINDOW)"

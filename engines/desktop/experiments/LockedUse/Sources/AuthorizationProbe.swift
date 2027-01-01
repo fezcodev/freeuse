@@ -4,7 +4,7 @@ import Security
 // Runs only when deliberately invoked after installing the isolated diagnostic
 // right. A denied result alone is NOT proof that SecurityAgent loaded the plugin;
 // verify its fixed unified-log marker as described in the experiment README.
-let rightName = "dev.opencomputeruse.locked-use.preflight"
+let rightName = "com.fezcodev.freeuse.locked-use.preflight"
 var authorization: AuthorizationRef?
 let created = AuthorizationCreate(nil, nil, [], &authorization)
 guard created == errAuthorizationSuccess, let authorization else {

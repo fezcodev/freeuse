@@ -11,17 +11,17 @@ guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
       (session[kCGSessionUserIDKey as String] as? NSNumber)?.uint32Value == getuid(),
       session["CGSSessionScreenIsLocked"] == nil || session["CGSSessionScreenIsLocked"] as? Bool == false else { exit(2) }
 var installed: CFDictionary?
-guard AuthorizationRightGet("dev.opencomputeruse.locked-use.remote", &installed) == errAuthorizationSuccess,
+guard AuthorizationRightGet("com.fezcodev.freeuse.locked-use.remote", &installed) == errAuthorizationSuccess,
       let rule = installed as? [String: Any],
       rule["class"] as? String == "evaluate-mechanisms",
-      rule["mechanisms"] as? [String] == ["OCULockAuth:remote,privileged"],
+      rule["mechanisms"] as? [String] == ["FreeUseLockAuth:remote,privileged"],
       (rule["shared"] as? NSNumber)?.boolValue == false else { exit(2) }
 var reference: AuthorizationRef?
 let created = AuthorizationCreate(nil, nil, [], &reference)
 guard created == errAuthorizationSuccess, let reference else { exit(2) }
 defer { AuthorizationFree(reference, [.destroyRights]) }
 let began = ProcessInfo.processInfo.systemUptime
-let status = "dev.opencomputeruse.locked-use.remote".withCString { name in
+let status = "com.fezcodev.freeuse.locked-use.remote".withCString { name in
     var item = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
     return withUnsafeMutablePointer(to: &item) { pointer in
         var rights = AuthorizationRights(count: 1, items: pointer)

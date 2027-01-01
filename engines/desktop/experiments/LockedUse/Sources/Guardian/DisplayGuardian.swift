@@ -33,7 +33,7 @@ final class DisplayGuardian: NSObject {
     private var watchdogReader: HeartbeatPipe?
     private var watchdogReady = false
     private var lastWatchdogHeartbeat: TimeInterval
-    private let preparationLogger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "GuardianPreparation")
+    private let preparationLogger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "GuardianPreparation")
     private var preparationLoggedAt = -Double.infinity
     private var started: TimeInterval
     private var lastReport: TimeInterval = 0
@@ -301,7 +301,7 @@ final class DisplayGuardian: NSObject {
 
     private func displayTopology() -> String { shields.displayTopology() }
     private func coverDisplays() throws {
-        let message = brokerBootstrap == nil ? "Open Computer Use · 测试中\n移动鼠标或按键将重新锁屏"
+        let message = brokerBootstrap == nil ? "FreeUse test\nMove the mouse or press a key to lock the Mac"
             : shieldStatus.update(now: ProcessInfo.processInfo.systemUptime,
                 startupDeadline: brokerBootstrap?.startupDeadline, unlocked: false, stopping: false)!
         try shields.coverDisplays(message: message)
@@ -405,7 +405,7 @@ final class DisplayGuardian: NSObject {
                 lastReport = now
                 if policy.phase == .shielding, brokerBootstrap == nil {
                     let remaining = max(0, Int(ceil(15 - (now - started))))
-                    shields.updateMessage("Open Computer Use · 遮罩期间操作测试\n剩余 \(remaining) 秒\n结束后将锁屏 · 请保持鼠标键盘不动")
+                    shields.updateMessage("FreeUse test: \(remaining) s left\nThe Mac locks at the end")
                 }
                 emit("guardianState", details: ["phase": policy.phase.rawValue, "session": current.state.rawValue,
                     "reason": policy.reason?.rawValue ?? "", "inputTapEnabled": tapHealthy,
