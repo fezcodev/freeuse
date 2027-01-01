@@ -26,7 +26,7 @@ export class McpChild {
     this.proc = spawn(this.command, this.args, { env: { ...childEnv(), ...this.env }, stdio: ["pipe", "pipe", "inherit"] });
     const died = (why) => {
       this.dead = true;
-      for (const { reject } of this.pending.values()) reject(new Error(why));
+      for (const { lose } of this.pending.values()) lose(why);
       this.pending.clear();
     };
     this.proc.on("error", (e) => died(e.code === "ENOENT" ? (this.missing ?? `${this.name} not found`) : `${this.name} failed to start: ${e.message}`));
@@ -70,11 +70,18 @@ export class McpChild {
     if (this.dead) return Promise.reject(new Error(`${this.name} is not running`));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
+      // The request was sent, but its answer never came.
+      const lose = (why) => {
+        clearTimeout(timer);
+        reject(new Error(method !== "tools/call" ? why
+          : `${params.name} failed: ${why}. If it changes something, that may have happened anyway, so check before you send it again.`));
+      };
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`${this.name} ${method} timed out`));
+        lose(`${this.name} ${method} timed out after ${timeoutMs / 1000} s`);
       }, timeoutMs);
       this.pending.set(id, {
+        lose,
         resolve: (v) => { clearTimeout(timer); resolve(v); },
         reject: (e) => { clearTimeout(timer); reject(e); },
       });

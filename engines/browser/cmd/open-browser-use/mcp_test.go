@@ -282,6 +282,9 @@ func decodeMCPResponses(t *testing.T, payload []byte) []map[string]any {
 	return responses
 }
 
+// rpcFailure is an error that the browser answers with.
+type rpcFailure string
+
 // fakeBrowser listens on the returned socket and answers with reply. A nil answer drops the connection.
 func fakeBrowser(t *testing.T, reply func(method string, tabID int, params map[string]any) any) string {
 	t.Helper()
@@ -314,7 +317,11 @@ func fakeBrowser(t *testing.T, reply func(method string, tabID int, params map[s
 				if cdpMethod, ok := params["method"].(string); ok {
 					method = cdpMethod
 				}
-				if result := reply(method, tabID, params); result != nil {
+				switch result := reply(method, tabID, params).(type) {
+				case nil:
+				case rpcFailure:
+					_ = wire.WriteJSON(conn, map[string]any{"jsonrpc": "2.0", "id": request["id"], "error": map[string]any{"code": -32000, "message": string(result)}})
+				default:
 					_ = wire.WriteJSON(conn, map[string]any{"jsonrpc": "2.0", "id": request["id"], "result": result})
 				}
 			}()
@@ -476,7 +483,7 @@ func TestMCPLostBrowserFailsEveryParallelCall(t *testing.T) {
 		t.Fatalf("expected an answer to every call, got %v", texts)
 	}
 	for id, text := range texts {
-		if !strings.Contains(text, "EOF") {
+		if !strings.Contains(text, "the connection to the browser broke") {
 			t.Fatalf("expected call %s to report the lost browser, got %q", id, text)
 		}
 	}

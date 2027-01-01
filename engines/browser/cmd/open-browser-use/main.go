@@ -1215,10 +1215,10 @@ Example:
 			}
 			runner := newActionRunner(options)
 			output, err := runner.run(script)
-			if err != nil {
+			if err != nil && len(output.Steps) == 0 {
 				return err
 			}
-			return writeJSONTo(cmd.OutOrStdout(), output)
+			return errors.Join(err, writeJSONTo(cmd.OutOrStdout(), output))
 		},
 	}
 	addSocketFlags(cmd, &options)
@@ -1840,12 +1840,19 @@ func (runner *actionRunner) run(script string) (actionRunOutput, error) {
 	output := actionRunOutput{Steps: []actionStepOutput{}}
 	for _, line := range lines {
 		step, err := runner.runActionLine(line)
-		if err != nil {
-			return actionRunOutput{}, fmt.Errorf("line %d: %w", line.number, err)
+		if err != nil && step.Response == nil {
+			step.Response = map[string]any{"error": map[string]any{"message": err.Error()}}
 		}
 		output.Steps = append(output.Steps, step)
+		output.CurrentTabID = runner.currentTabID
+		if err != nil {
+			return output, &callFailure{
+				reason: fmt.Sprintf("line %d (%s): %v", line.number, line.fields[0], err),
+				advice: "All lines before it ran, and none after it.",
+				cause:  err,
+			}
+		}
 	}
-	output.CurrentTabID = runner.currentTabID
 	return output, nil
 }
 
@@ -1853,15 +1860,12 @@ func (runner *actionRunner) runActionLine(line actionLine) (actionStepOutput, er
 	action := line.fields[0]
 	args := line.fields[1:]
 	response, tabID, err := runner.runAction(action, args)
-	if err != nil {
-		return actionStepOutput{}, err
-	}
 	return actionStepOutput{
 		Line:     line.number,
 		Action:   action,
 		TabID:    tabID,
 		Response: response,
-	}, nil
+	}, err
 }
 
 func (runner *actionRunner) runAction(action string, args []string) (map[string]any, int, error) {
@@ -1888,12 +1892,7 @@ func (runner *actionRunner) runAction(action string, args []string) (map[string]
 		if err != nil {
 			return nil, 0, fmt.Errorf("claim-tab requires tab id: %w", err)
 		}
-		response, _, err := runner.invoke("claimUserTab", map[string]any{"tabId": tabID})
-		if err == nil {
-			runner.currentTabID = tabID
-			runner.maybeEnableFocusEmulation(tabID)
-		}
-		return response, tabID, err
+		return runner.claimTab(tabID)
 	case "close-tab":
 		return runner.runCloseTabAction(args)
 	case "navigate":
@@ -1921,11 +1920,23 @@ func (runner *actionRunner) runAction(action string, args []string) (map[string]
 	}
 }
 
+func (runner *actionRunner) claimTab(tabID int) (map[string]any, int, error) {
+	response, _, err := runner.invoke("claimUserTab", map[string]any{"tabId": tabID})
+	if err != nil {
+		// The next call without a tab id was meant for this tab, so it must not reach the one before.
+		runner.currentTabID = 0
+		return response, tabID, err
+	}
+	runner.currentTabID = tabID
+	runner.maybeEnableFocusEmulation(tabID)
+	return response, tabID, nil
+}
+
 func (runner *actionRunner) runOpenTabAction(args []string) (map[string]any, int, error) {
 	url := firstStringArg(args, "--url")
 	response, _, err := runner.invoke("createTab", map[string]any{})
 	if err != nil {
-		return nil, 0, err
+		return response, 0, err
 	}
 	result, _ := response["result"].(map[string]any)
 	tabID, ok := numberAsInt(result["id"])
@@ -1934,22 +1945,38 @@ func (runner *actionRunner) runOpenTabAction(args []string) (map[string]any, int
 	}
 	runner.currentTabID = tabID
 	output := map[string]any{"tab": result}
+	response = map[string]any{"result": output}
 	if url != "" {
-		if err := runner.attach(tabID); err != nil {
-			return nil, 0, err
-		}
-		navigate, _, err := runner.invoke("executeCdp", map[string]any{
-			"target":        map[string]any{"tabId": tabID},
-			"method":        "Page.navigate",
-			"commandParams": map[string]any{"url": url},
-		})
-		if err != nil {
-			return nil, 0, err
-		}
+		navigate, err := runner.navigate(tabID, url)
 		output["navigate"] = navigate["result"]
+		if err != nil {
+			var failure *callFailure
+			if errors.As(err, &failure) {
+				if navigate["result"] == nil {
+					output["navigate"] = map[string]any{"errorText": failure.reason}
+				}
+				failure.advice = strings.TrimSpace(fmt.Sprintf("%s Tab %d is open and is the current tab, so use it instead of opening another.", failure.advice, tabID))
+				if failure.answered {
+					runner.maybeEnableFocusEmulation(tabID)
+				}
+			}
+			return response, tabID, err
+		}
 	}
 	runner.maybeEnableFocusEmulation(tabID)
-	return map[string]any{"result": output}, tabID, nil
+	return response, tabID, nil
+}
+
+func (runner *actionRunner) navigate(tabID int, url string) (map[string]any, error) {
+	if response, err := runner.attach(tabID); err != nil {
+		return response, err
+	}
+	response, _, err := runner.invoke("executeCdp", map[string]any{
+		"target":        map[string]any{"tabId": tabID},
+		"method":        "Page.navigate",
+		"commandParams": map[string]any{"url": url},
+	})
+	return response, err
 }
 
 func (runner *actionRunner) runCloseTabAction(args []string) (map[string]any, int, error) {
@@ -1968,7 +1995,7 @@ func (runner *actionRunner) maybeEnableFocusEmulation(tabID int) {
 	if !runner.options.autoFocusEmulation || tabID <= 0 {
 		return
 	}
-	if err := runner.attach(tabID); err != nil {
+	if _, err := runner.attach(tabID); err != nil {
 		return
 	}
 	_, _, _ = runner.invoke("executeCdp", map[string]any{
@@ -1989,14 +2016,8 @@ func (runner *actionRunner) runNavigateAction(args []string) (map[string]any, in
 	if url == "" {
 		return nil, 0, errors.New("navigate requires a URL")
 	}
-	if err := runner.attach(tabID); err != nil {
-		return nil, 0, err
-	}
-	return runner.invoke("executeCdp", map[string]any{
-		"target":        map[string]any{"tabId": tabID},
-		"method":        "Page.navigate",
-		"commandParams": map[string]any{"url": url},
-	})
+	response, err := runner.navigate(tabID, url)
+	return response, runner.currentTabID, err
 }
 
 func (runner *actionRunner) runWaitLoadAction(args []string) (map[string]any, int, error) {
@@ -2011,8 +2032,8 @@ func (runner *actionRunner) runWaitLoadAction(args []string) (map[string]any, in
 	if state != "load" && state != "domcontentloaded" {
 		return nil, 0, fmt.Errorf("unsupported load state %q", state)
 	}
-	if err := runner.attach(tabID); err != nil {
-		return nil, 0, err
+	if response, err := runner.attach(tabID); err != nil {
+		return response, tabID, err
 	}
 	// Tabs that load together share the link and the CPU. So the timeouts of parallel waits run one
 	// after another, while each wait still returns as soon as its own tab is ready. The first
@@ -2046,10 +2067,13 @@ func (runner *actionRunner) runWaitLoadAction(args []string) (map[string]any, in
 			deadline = time.Now().Add(runner.options.timeout)
 		}
 		late = late || time.Now().After(giveUp)
-		if err != nil && (late || !errors.Is(err, os.ErrDeadlineExceeded)) {
-			return nil, 0, err
+		// While a page changes, the browser also answers with errors. Only a lost tab or browser ends the wait.
+		var failure *callFailure
+		answered := err == nil || (errors.As(err, &failure) && failure.answered)
+		if (answered && failure != nil && failure.tabGone) || (!answered && !errors.Is(err, os.ErrDeadlineExceeded)) {
+			return response, tabID, err
 		}
-		if !enabled && err == nil {
+		if !enabled && answered {
 			enabled = true
 			if !deadline.IsZero() {
 				deadline = time.Now().Add(runner.options.timeout)
@@ -2061,7 +2085,14 @@ func (runner *actionRunner) runWaitLoadAction(args []string) (map[string]any, in
 			return map[string]any{"result": map[string]any{"readyState": readyState}}, tabID, nil
 		}
 		if late {
-			return nil, 0, fmt.Errorf("timed out waiting for %s in tab %d", state, tabID)
+			timeout := &callFailure{reason: fmt.Sprintf("timed out waiting for %s in tab %d", state, tabID), cause: err}
+			if readyState != "" {
+				timeout.advice = fmt.Sprintf("Its readyState is %q. The page may be usable all the same: check with page_info.", readyState)
+				response = nil // a result with a readyState looks like a page that is ready
+			} else if failure != nil {
+				timeout.reason += ": " + failure.reason
+			}
+			return response, tabID, timeout
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -2072,8 +2103,8 @@ func (runner *actionRunner) runPageInfoAction(args []string) (map[string]any, in
 	if err != nil {
 		return nil, 0, err
 	}
-	if err := runner.attach(tabID); err != nil {
-		return nil, 0, err
+	if response, err := runner.attach(tabID); err != nil {
+		return response, tabID, err
 	}
 	response, _, err := runner.invoke("executeCdp", map[string]any{
 		"target": map[string]any{"tabId": tabID},
@@ -2083,6 +2114,13 @@ func (runner *actionRunner) runPageInfoAction(args []string) (map[string]any, in
 			"returnByValue": true,
 		},
 	})
+	var failure *callFailure
+	if errors.As(err, &failure) && failure.advice == mayHaveHappened {
+		failure.advice = "" // it only reads
+	}
+	if result, _ := response["result"].(map[string]any); err == nil && result["exceptionDetails"] != nil {
+		err = &callFailure{reason: "the page's own code broke the reading of it", advice: "Try cdp with Runtime.evaluate.", answered: true}
+	}
 	return response, tabID, err
 }
 
@@ -2103,8 +2141,8 @@ func (runner *actionRunner) runCDPAction(args []string) (map[string]any, int, er
 	if err != nil {
 		return nil, 0, err
 	}
-	if err := runner.attach(tabID); err != nil {
-		return nil, 0, err
+	if response, err := runner.attach(tabID); err != nil {
+		return response, tabID, err
 	}
 	payload := map[string]any{
 		"target":        map[string]any{"tabId": tabID},
@@ -2220,9 +2258,9 @@ func (runner *actionRunner) runCallAction(args []string) (map[string]any, int, e
 	return runner.invoke(method, params)
 }
 
-func (runner *actionRunner) attach(tabID int) error {
-	_, _, err := runner.invoke("attach", map[string]any{"tabId": tabID})
-	return err
+func (runner *actionRunner) attach(tabID int) (map[string]any, error) {
+	response, _, err := runner.invoke("attach", map[string]any{"tabId": tabID})
+	return response, err
 }
 
 func (runner *actionRunner) invoke(method string, params map[string]any) (map[string]any, int, error) {
@@ -2239,6 +2277,11 @@ func (runner *actionRunner) invokeWithTimeout(method string, params map[string]a
 		timeout = runner.options.timeout
 	}
 	response, err := invokeWithProfile(runner.options.socketPath, runner.options.socketDir, runner.options.browser, runner.options.profile, method, params, timeout)
+	if err != nil {
+		err = noAnswerFailure(method, params, timeout, err)
+	} else {
+		err = answeredFailure(method, params, response)
+	}
 	return response, runner.currentTabID, err
 }
 
@@ -2430,7 +2473,7 @@ func invoke(socketPath string, socketDir string, method string, params map[strin
 func invokeWithProfile(socketPath string, socketDir string, browser string, profile string, method string, params map[string]any, timeout time.Duration) (map[string]any, error) {
 	conn, err := dialBrowserSocketForProfile(socketPath, socketDir, browser, profile, timeout)
 	if err != nil {
-		return nil, err
+		return nil, dialError{err}
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
