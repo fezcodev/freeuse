@@ -3,8 +3,9 @@ import Security
 import LightweightCodeRequirements
 
 /// Kernel-backed live verification avoids CMS/keychain work in the lock-screen
-/// helper. IDs alone are insufficient: require Developer ID validation and
-/// live hardened/signature flags, then reject injection entitlements.
+/// helper. IDs alone are insufficient: require a certificate of the build's team
+/// that Apple issued (Developer ID or Apple Development) and live
+/// hardened/signature flags, then reject injection entitlements.
 @_cdecl("ocu_verify_broker_task")
 public func verifyBrokerTask(_ bytes: UnsafeRawPointer?, _ teamBytes: UnsafePointer<CChar>?) -> Int32 {
     guard #available(macOS 14.4, *) else { return -1 }
@@ -16,12 +17,15 @@ public func verifyBrokerTask(_ bytes: UnsafeRawPointer?, _ teamBytes: UnsafePoin
     guard let task = SecTaskCreateWithAuditToken(nil, token) else { return -3 }
     do {
         let requirement = try ProcessCodeRequirement.allOf {
-            SigningIdentifier("dev.opencomputeruse.locked-use.broker")
+            SigningIdentifier("com.fezcodev.freeuse.locked-use.broker")
             TeamIdentifier(team)
-            ValidationCategory(.developerID)
             ProcessCodeSigningFlags.isSuperset(of: [.isDynamicallyValid, .isSigned, .isHardenedRuntimeEnforced, .isLibraryValidationRequired])
         }
-        guard try SecTaskValidateForRequirement(task: task, requirement: requirement) else { return 0 }
+        let developerID = try ProcessCodeRequirement.allOf { ValidationCategory(.developerID) }
+        let development = try ProcessCodeRequirement.allOf { ValidationCategory(.development) }
+        guard try SecTaskValidateForRequirement(task: task, requirement: requirement),
+              try SecTaskValidateForRequirement(task: task, requirement: developerID)
+                || SecTaskValidateForRequirement(task: task, requirement: development) else { return 0 }
         for key in ["get-task-allow", "com.apple.security.get-task-allow", "com.apple.security.cs.disable-library-validation",
                     "com.apple.security.cs.allow-dyld-environment-variables", "com.apple.security.cs.allow-unsigned-executable-memory"] {
             var error: Unmanaged<CFError>?

@@ -7,7 +7,7 @@ import os
 /// a failed periodic report must not make terminal cleanup silently vanish.
 enum GuardReleaseAcknowledgement {
     static func send(bootstrap: LockedUseGuardianBootstrap, watchdog: Bool, observedUnlock: Bool) -> Bool {
-        let logger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "GuardRelease")
+        let logger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "GuardRelease")
         let role = watchdog ? "watchdog" : "main"
         for attempt in 1...3 {
             do {

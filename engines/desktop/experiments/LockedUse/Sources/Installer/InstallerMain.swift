@@ -4,15 +4,32 @@ import LockedUseNative
 import OpenComputerUseKit
 import Security
 
-private let root = URL(fileURLWithPath: "/Library/Application Support/OpenComputerUse/LockedUse", isDirectory: true)
-private let pluginName = "OCULockAuth.bundle"
-private let guardianName = "OCU Guardian.app"
-private let service = "dev.opencomputeruse.locked-use.broker"
-private let daemon = URL(fileURLWithPath: "/Library/LaunchDaemons/dev.opencomputeruse.locked-use.broker.plist")
+private let root = URL(fileURLWithPath: "/Library/Application Support/FreeUse/LockedUse", isDirectory: true)
+private let pluginName = "FreeUseLockAuth.bundle"
+private let guardianName = "FreeUse Guardian.app"
+private let service = "com.fezcodev.freeuse.locked-use.broker"
+private let daemon = URL(fileURLWithPath: "/Library/LaunchDaemons/com.fezcodev.freeuse.locked-use.broker.plist")
 private let plugin = URL(fileURLWithPath: "/Library/Security/SecurityAgentPlugins/" + pluginName)
 private let screensaver = "system.login.screensaver"
 
-private enum InstallError: Error { case stalePluginCache, pluginLoadFailed(OSStatus), invalidArguments, untrusted, existingInstallation, authentication(OSStatus), changedPolicy, process(Int32) }
+private enum InstallError: Error, CustomStringConvertible {
+    case stalePluginCache, pluginLoadFailed(OSStatus), invalidArguments, untrusted, existingInstallation, openComputerUse
+    case authentication(OSStatus), changedPolicy, process(Int32)
+
+    var description: String {
+        switch self {
+        case .stalePluginCache: "macOS still has an older copy of the plug-in. Restart the Mac and try again."
+        case let .pluginLoadFailed(status): "macOS does not load the lock screen plug-in, perhaps because of its certificate (\(status)). The lock screen is unchanged. After a failed try, macOS remembers the old plug-in until you lock the Mac and log in again."
+        case .invalidArguments: "Unknown command."
+        case .untrusted: "A part is not signed as expected, or lies in a folder that others can change."
+        case .existingInstallation: "It is installed already, completely or in part. Remove it first: freeuse locked-use disable"
+        case .openComputerUse: "Locked Use of Open Computer Use is installed. Remove it first: open-computer-use locked-use disable"
+        case let .authentication(status): "macOS refused a change to its login rules (\(status))."
+        case .changedPolicy: "The login rules or the state of the service are not as expected. Lock and unlock the Mac once, and try again."
+        case let .process(status): "A system command failed (\(status))."
+        }
+    }
+}
 
 @main
 struct InstallerMain {
@@ -23,8 +40,8 @@ struct InstallerMain {
             // client traversal must not inherit that shell's umask 077.
             _ = umask(0o022)
             let identity = try LockedUseSigningIdentity.current()
-            guard identity.signingIdentifier == "dev.opencomputeruse.locked-use.installer", let team = identity.teamIdentifier else { throw InstallError.untrusted }
-            let lockDirectory = URL(fileURLWithPath: "/Library/Application Support/OpenComputerUseLockedUseStaging", isDirectory: true)
+            guard identity.signingIdentifier == "com.fezcodev.freeuse.locked-use.installer", let team = identity.teamIdentifier else { throw InstallError.untrusted }
+            let lockDirectory = URL(fileURLWithPath: "/Library/Application Support/FreeUseLockedUseStaging", isDirectory: true)
             try makeDirectory(lockDirectory)
             let lockFD = open(lockDirectory.appendingPathComponent("installation.lock").path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
             guard lockFD >= 0 else { throw InstallError.untrusted }
@@ -44,7 +61,7 @@ struct InstallerMain {
             else if args == ["promote"] { try promote(team: team) }
             else { throw InstallError.invalidArguments }
         } catch {
-            fputs("Locked Use installation failed: \(error)\n", stderr)
+            fputs("Not done: \(error)\n", stderr)
             exit(1)
         }
     }
@@ -136,19 +153,14 @@ struct InstallerMain {
         guard result == errSecSuccess, let reference else { throw InstallError.authentication(result) }
         return reference
     }
-    private static func remoteDefinition() throws -> Data {
-        try PropertyListSerialization.data(fromPropertyList: ["class": "evaluate-mechanisms",
-            "mechanisms": [LockedUseAuthorizationRules.remoteMechanism], "shared": false,
-            "timeout": 0, "tries": 1, "comment": "Open Computer Use single-use protected-session authorization"], format: .xml, options: 0)
-    }
     private static func waitForStagedPlugin(team: String) throws {
         let staged = plugin.deletingLastPathComponent().appendingPathComponent("StagedPlugins/" + pluginName)
-        guard let expected = try verify(plugin, id: "dev.opencomputeruse.locked-use.authorization", team: team)[kSecCodeInfoUnique as String] as? Data else { throw InstallError.untrusted }
+        guard let expected = try verify(plugin, id: "com.fezcodev.freeuse.locked-use.authorization", team: team)[kSecCodeInfoUnique as String] as? Data else { throw InstallError.untrusted }
         let deadline = ProcessInfo.processInfo.systemUptime + 15
         // Only wait when an old OS-managed copy actually exists. authd may
         // remove or refresh it after source replacement; never mutate its cache.
         while FileManager.default.fileExists(atPath: staged.path) {
-            if let info = try? verify(staged, id: "dev.opencomputeruse.locked-use.authorization", team: team),
+            if let info = try? verify(staged, id: "com.fezcodev.freeuse.locked-use.authorization", team: team),
                info[kSecCodeInfoUnique as String] as? Data == expected { return }
             guard ProcessInfo.processInfo.systemUptime < deadline else { throw InstallError.stalePluginCache }
             Thread.sleep(forTimeInterval: 0.1)
@@ -180,7 +192,7 @@ struct InstallerMain {
         var info: UnsafeMutablePointer<AuthorizationItemSet>?
         let copied = right.withCString { AuthorizationCopyInfo(probe, $0, &info) }
         defer { if let info { AuthorizationFreeItemSet(info) } }
-        let expected = Data("OCULockAuth-loaded-v1\0".utf8)
+        let expected = Data("FreeUseLockAuth-loaded-v1\0".utf8)
         let removal = AuthorizationRightRemove(authorization, right)
         guard removal == errSecSuccess else { throw InstallError.authentication(removal) }
         removed = true
@@ -196,18 +208,22 @@ struct InstallerMain {
         try trustedTree(source)
         let broker = source.appendingPathComponent("OCULockService")
         _ = try verify(broker, id: service, team: team)
-        _ = try verify(source.appendingPathComponent("OCULockInstaller"), id: "dev.opencomputeruse.locked-use.installer", team: team)
-        _ = try verify(source.appendingPathComponent(guardianName), id: "dev.opencomputeruse.locked-use.guardian.dev", team: team)
-        _ = try verify(source.appendingPathComponent(pluginName), id: "dev.opencomputeruse.locked-use.authorization", team: team)
+        _ = try verify(source.appendingPathComponent("OCULockInstaller"), id: "com.fezcodev.freeuse.locked-use.installer", team: team)
+        _ = try verify(source.appendingPathComponent(guardianName), id: "com.fezcodev.freeuse.locked-use.guardian", team: team)
+        _ = try verify(source.appendingPathComponent(pluginName), id: "com.fezcodev.freeuse.locked-use.authorization", team: team)
         let client = source.appendingPathComponent("Client.app")
         guard let identifier = Bundle(url: client)?.bundleIdentifier,
-              ["com.ifuryst.opencomputeruse", "com.ifuryst.opencomputeruse.dev"].contains(identifier) else { throw InstallError.untrusted }
+              identifier == PermissionSupport.freeUseBundleIdentifier else { throw InstallError.untrusted }
         _ = try verify(client, id: identifier, team: team)
         guard !FileManager.default.fileExists(atPath: root.path), !FileManager.default.fileExists(atPath: plugin.path),
-              !FileManager.default.fileExists(atPath: daemon.path),
-              !FileManager.default.fileExists(atPath: plugin.deletingLastPathComponent().appendingPathComponent("OpenComputerUseLockedUseAuthorizationPlugin.bundle").path) else { throw InstallError.existingInstallation }
-        var existing: CFDictionary?
-        guard AuthorizationRightGet(LockedUseAuthorizationRules.remoteRight, &existing) == errAuthorizationDenied else { throw InstallError.existingInstallation }
+              !FileManager.default.fileExists(atPath: daemon.path) else { throw InstallError.existingInstallation }
+        // Two services that unlock the same screen would not know of each other.
+        guard !FileManager.default.fileExists(atPath: "/Library/Application Support/OpenComputerUse/LockedUse"),
+              !FileManager.default.fileExists(atPath: "/Library/Security/SecurityAgentPlugins/OCULockAuth.bundle") else { throw InstallError.openComputerUse }
+        for right in LockedUseAuthorizationRules.ownRights {
+            var existing: CFDictionary?
+            guard AuthorizationRightGet(right.name, &existing) == errAuthorizationDenied else { throw InstallError.existingInstallation }
+        }
         let plan = try LockedUseAuthorizationRules.planInstallation(current: readRight(screensaver))
         let reference = try authorization(); defer { AuthorizationFree(reference, []) }
         try makeDirectory(root)
@@ -220,7 +236,7 @@ struct InstallerMain {
         let approvals = try LockedUseClientApprovals(approvals: [
             .init(userID: uid, role: .client, signingIdentifier: identifier, teamIdentifier: team),
             .init(userID: uid, role: .agent, signingIdentifier: identifier, teamIdentifier: team),
-            .init(userID: uid, role: .guardian, signingIdentifier: "dev.opencomputeruse.locked-use.guardian.dev", teamIdentifier: team)
+            .init(userID: uid, role: .guardian, signingIdentifier: "com.fezcodev.freeuse.locked-use.guardian", teamIdentifier: team)
         ])
         try write(approvals, name: "clients.json")
         try write(LockedUseBrokerConfiguration(enabled: true), name: "configuration.json")
@@ -235,7 +251,9 @@ struct InstallerMain {
             // Never attach an unloadable plug-in to every manual unlock.
             try waitForStagedPlugin(team: team)
             try verifyPluginLoads(authorization: reference)
-            try setRight(LockedUseAuthorizationRules.remoteRight, data: remoteDefinition(), authorization: reference)
+            for right in LockedUseAuthorizationRules.ownRights {
+                try setRight(right.name, data: PropertyListSerialization.data(fromPropertyList: right.rule, format: .xml, options: 0), authorization: reference)
+            }
             guard try LockedUseAuthorizationRules.installationStillApplicable(current: readRight(screensaver), plan: plan) else { throw InstallError.changedPolicy }
             try setRight(screensaver, data: plan.installed, authorization: reference)
             guard try LockedUseAuthorizationRules.installationObserved(current: readRight(screensaver), plan: plan) else { throw InstallError.changedPolicy }
@@ -246,12 +264,15 @@ struct InstallerMain {
             try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: daemon, options: [.withoutOverwriting])
             guard chmod(daemon.path, 0o644) == 0 else { throw InstallError.untrusted }
             try run("/bin/launchctl", ["bootstrap", "system", daemon.path])
-            print("Installed Locked Use with preserved native fallback. Profile: \(validation ? "explicit validation" : "enabled").")
+            print("Installed the lock screen parts of FreeUse. Your password works as before.\(validation ? " Validation mode." : "")")
         } catch {
             if let current = try? readRight(screensaver), let original = try? LockedUseAuthorizationRules.planUninstallation(current: current, plan: plan) {
-                try? setRight(screensaver, data: original, authorization: reference)
+                // Leave nothing behind. Whatever can't go now stays with the plan, for "disable".
+                if (try? setRight(screensaver, data: original, authorization: reference)) != nil {
+                    if FileManager.default.fileExists(atPath: daemon.path) { try? run("/bin/launchctl", ["bootout", "system/" + service]) }
+                    try? removeOwnArtifacts(team: team, authorization: reference)
+                }
             }
-            // Retain the root-owned recovery plan on any partial failure.
             throw error
         }
     }
@@ -374,7 +395,7 @@ struct InstallerMain {
         if inspection.terminationStatus == 0 { try run("/bin/launchctl", ["bootout", "system/" + service]) }
         else if ![3, 113].contains(inspection.terminationStatus) { throw InstallError.process(inspection.terminationStatus) }
         try removeOwnArtifacts(team: team, authorization: reference)
-        print("Recovered the partial installation and preserved the native authentication policy.")
+        print("Removed what was left of the lock screen parts of FreeUse. The other login rules are unchanged.")
     }
 
     private static func uninstall(team: String) throws {
@@ -383,22 +404,23 @@ struct InstallerMain {
         guard status.result != .denied, status.phase == .idle || status.phase == .awaitingManualUnlock else { throw InstallError.changedPolicy }
         let plan = try LockedUseAuthorizationRules.loadInstalledPlan()
         let original = try LockedUseAuthorizationRules.planUninstallation(current: readRight(screensaver), plan: plan)
-        _ = try verify(plugin, id: "dev.opencomputeruse.locked-use.authorization", team: team)
+        _ = try verify(plugin, id: "com.fezcodev.freeuse.locked-use.authorization", team: team)
         let reference = try authorization(); defer { AuthorizationFree(reference, []) }
         try setRight(screensaver, data: original, authorization: reference)
         try run("/bin/launchctl", ["bootout", "system/" + service])
         try removeOwnArtifacts(team: team, authorization: reference)
-        print("Removed Locked Use and restored the original authentication policy.")
+        print("Removed the lock screen parts of FreeUse. The other login rules are unchanged.")
     }
     private static func removeOwnArtifacts(team: String, authorization: AuthorizationRef) throws {
-        var existing: CFDictionary?
-        let found = AuthorizationRightGet(LockedUseAuthorizationRules.remoteRight, &existing)
-        if found == errSecSuccess {
-            guard let right = existing as? [String: Any],
-                  LockedUseAuthorizationRules.isOwnedRemoteRule(right, allowLegacy: true) else { throw InstallError.changedPolicy }
-            let result = AuthorizationRightRemove(authorization, LockedUseAuthorizationRules.remoteRight)
+        for right in LockedUseAuthorizationRules.ownRights.reversed() {
+            var existing: CFDictionary?
+            let found = AuthorizationRightGet(right.name, &existing)
+            if found == errAuthorizationDenied { continue }
+            guard found == errSecSuccess else { throw InstallError.authentication(found) }
+            guard let rule = existing as? [String: Any], LockedUseAuthorizationRules.isOwn(rule, name: right.name) else { throw InstallError.changedPolicy }
+            let result = AuthorizationRightRemove(authorization, right.name)
             guard result == errSecSuccess else { throw InstallError.authentication(result) }
-        } else if found != errAuthorizationDenied { throw InstallError.authentication(found) }
+        }
         var check: CFDictionary?
         let checkFound = AuthorizationRightGet(LockedUseAuthorizationRules.loadCheckRight, &check)
         if checkFound == errSecSuccess {
@@ -411,12 +433,14 @@ struct InstallerMain {
         // StagedPlugins is OS-managed and protected even from administrator
         // removal. authd watches the source and removes its own staged copy.
         if FileManager.default.fileExists(atPath: plugin.path) {
-            _ = try verify(plugin, id: "dev.opencomputeruse.locked-use.authorization", team: team)
+            _ = try verify(plugin, id: "com.fezcodev.freeuse.locked-use.authorization", team: team)
             try FileManager.default.removeItem(at: plugin)
         }
         if FileManager.default.fileExists(atPath: daemon.path) { try FileManager.default.removeItem(at: daemon) }
         try trustedTreeShallow(root)
         try FileManager.default.removeItem(at: root)
+        // Only if nothing else is in it.
+        _ = rmdir(root.deletingLastPathComponent().path)
     }
     private static func run(_ path: String, _ args: [String]) throws {
         let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = args

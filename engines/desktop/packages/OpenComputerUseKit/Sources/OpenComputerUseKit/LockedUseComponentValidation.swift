@@ -26,11 +26,11 @@ public enum LockedUseComponentValidation {
     public static func current(team: String) throws -> Evidence {
         guard team.utf8.count == 10, team.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) }) else { throw LockedUseClientApprovals.Failure.unapproved }
         let osBuild = try kernelString("kern.osversion")
-        let base = "/Library/Application Support/OpenComputerUse/LockedUse/"
+        let base = "/Library/Application Support/FreeUse/LockedUse/"
         return try .init(osBuild: osBuild,
-            brokerHash: hash(path: base + "OCULockService", id: "dev.opencomputeruse.locked-use.broker", team: team),
-            guardianHash: hash(path: base + "OCU Guardian.app", id: "dev.opencomputeruse.locked-use.guardian.dev", team: team),
-            pluginHash: hash(path: "/Library/Security/SecurityAgentPlugins/OCULockAuth.bundle", id: "dev.opencomputeruse.locked-use.authorization", team: team))
+            brokerHash: hash(path: base + "OCULockService", id: "com.fezcodev.freeuse.locked-use.broker", team: team),
+            guardianHash: hash(path: base + "FreeUse Guardian.app", id: "com.fezcodev.freeuse.locked-use.guardian", team: team),
+            pluginHash: hash(path: "/Library/Security/SecurityAgentPlugins/FreeUseLockAuth.bundle", id: "com.fezcodev.freeuse.locked-use.authorization", team: team))
     }
     private static func hash(path: String, id: String, team: String) throws -> String {
         var code: SecStaticCode?

@@ -12,7 +12,7 @@ final class LockScreenPresentation {
     private var barrier = LockedUseReleaseBarrier()
     private var process: NSRunningApplication?
     private var lastState: String?
-    private let logger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "LockPresentation")
+    private let logger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "LockPresentation")
     init(session: LockedUseSession) { original = session }
 
     func ready(session: LockedUseSession, requested: Bool, now: TimeInterval) -> Bool {

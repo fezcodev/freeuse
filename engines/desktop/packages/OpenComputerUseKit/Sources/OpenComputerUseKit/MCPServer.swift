@@ -18,6 +18,9 @@ public final class StdioMCPServer {
     private let service: ComputerUseService
     private let dispatcher: ComputerUseToolDispatcher
     private let backgroundStateReset: () -> Void
+    /// Runs every call that needs the screen, such as behind the shields of a locked Mac.
+    public var useScreen: ((() throws -> ToolCallResult) throws -> ToolCallResult)?
+    public var turnEnded: (() -> Void)?
 
     public init(
         service: ComputerUseService = ComputerUseService(),
@@ -89,7 +92,10 @@ public final class StdioMCPServer {
             case "tools/call":
                 let name = params["name"] as? String ?? ""
                 let arguments = params["arguments"] as? [String: Any] ?? [:]
-                let result = try dispatcher.callTool(name: name, arguments: arguments)
+                let call = { try self.dispatcher.callTool(name: name, arguments: arguments) }
+                // Unknown names and the list of apps never unlock anything.
+                let needsScreen = name != "list_apps" && ToolDefinitions.all.contains { $0.name == name }
+                let result = if needsScreen, let useScreen { try useScreen(call) } else { try call() }
                 return try encodeJSONRPCResult(
                     id: id,
                     result: result.asDictionary
@@ -129,6 +135,7 @@ public final class StdioMCPServer {
     /// connections call this explicitly because they use `handle(line:)`
     /// instead of the stdio `run()` loop.
     public func endSession() {
+        turnEnded?()
         service.clearQueryIndexes()
         VisualCursorSupport.resetOnMain()
         backgroundStateReset()

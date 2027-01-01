@@ -30,10 +30,11 @@ final class ShieldAppearance: NSView {
         // Expand the icon's transparent export padding inside the circular
         // clip so its colored artwork fills the badge rather than floating.
         let logo = NSImageView(frame: NSRect(x: -4, y: -4, width: 48, height: 48))
-        logo.image = Bundle.main.url(forResource: "OCUShieldLogo", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
+        logo.image = Bundle.main.url(forResource: "FreeUse", withExtension: "icns").flatMap { NSImage(contentsOf: $0) }
+        badge.isHidden = logo.image == nil
         logo.imageScaling = .scaleAxesIndependently
         badge.addSubview(logo)
-        let title = NSTextField(labelWithString: "Open Computer Use is Using Your Mac")
+        let title = NSTextField(labelWithString: "FreeUse is Using Your Mac")
         let subtitle = NSTextField(labelWithString: "Press any key or click to unlock")
         title.font = .systemFont(ofSize: 20, weight: .semibold)
         subtitle.font = .systemFont(ofSize: 15, weight: .medium)

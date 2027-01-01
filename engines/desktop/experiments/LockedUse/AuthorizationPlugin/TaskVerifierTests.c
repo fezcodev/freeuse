@@ -16,7 +16,7 @@ int main(int argc, char **argv) {
     int32_t result = ocu_verify_broker_task(&token, OCU_SIGNING_TEAM);
     if (result == -1) { puts("Kernel task verifier unavailable; legacy verification remains required."); return 0; }
     if (result != (strcmp(argv[1], "match") == 0 ? 1 : 0)) {
-        fprintf(stderr, "Task verifier result=%d failedChecks=%d (bits: id=1 team=2 developerID=4 dynamic=8 signed=16 hardened=32 library=64)\n", result, ocu_diagnose_broker_task(&token, OCU_SIGNING_TEAM));
+        fprintf(stderr, "Task verifier result=%d failedChecks=%d (bits: id=1 team=2 developerID=4 development=8, one of these two is enough; dynamic=16 signed=32 hardened=64 library=128)\n", result, ocu_diagnose_broker_task(&token, OCU_SIGNING_TEAM));
     }
     assert(result == (strcmp(argv[1], "match") == 0 ? 1 : 0));
     assert(ocu_verify_broker_task(&token, "AAAAAAAAAA") == 0);

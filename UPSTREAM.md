@@ -10,4 +10,15 @@ FreeUse imports runtime sources from three MIT projects. Each import is a Git su
 
 Not imported, but FreeUse's own: `apps/mac`, `bin`, `cli`, `distribution` and `test`. The app in `apps/mac` replaces two imported parts. The menu bar menu of computer-use-bridge (`src/menubar` and its `menubar` command) is removed. The permission window of Open Computer Use (`PermissionOnboardingApp.swift`) stays in the engine, but FreeUse's engine opens the FreeUse app instead when that is installed.
 
+FreeUse's own Locked Use, which uses apps on a locked Mac, is built from `engines/desktop/experiments/LockedUse` and differs from upstream in these points:
+
+- **Names:** its own identifiers, folders, service, plug-in and login rule, so that it never touches an installed Open Computer Use. The installer refuses while Locked Use of Open Computer Use is present.
+- **One looser check:** the lock screen plug-in accepts the service with an Apple Development certificate, and not only with a Developer ID. Name, team, hardened runtime, library validation and the refusal of debuggable code are unchanged. Each build with `LOCKED_USE=1` runs these cases (`engines/desktop/scripts/locked-use.sh`).
+- **A gate in front of the plug-in:** upstream's login rule asks only the plug-in. macOS takes a missing plug-in as a yes, and then any password opens the Mac (seen on macOS 26.7.3 and 27.0.1). FreeUse's rule also needs a second entry that stands on "deny". The service sets it to "allow" once both guards shield the screen, and back as soon as the permit is used.
+- **Dead guards:** the service locks the Mac itself when both guard processes die, and a dead guard no longer blocks later use or removal.
+- **A release without its press:** upstream's guards stop everything when they see only the release of their own Return key, which happened in about 1 of 15 unlocks and kept agents out until the next login. FreeUse's guards accept it once, with their secret tag.
+- **Removal:** takes out only FreeUse's own entry if another program has changed the login rule since. A failed installation removes itself.
+- **One engine for each session:** the engine is its own client, instead of a shared app agent.
+- **Left out:** the upstream build scripts, and the commands `certify`, `settings` and `recover`; `disable` does the work of `recover`.
+
 Keep these notices with redistributed source. Upstream release automation, developer instructions, reference captures, and credentials are not part of the import. Review future updates as individual changes against the linked revisions. Do not pull entire upstream trees or replace the FreeUse build or release configuration.

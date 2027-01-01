@@ -31,6 +31,12 @@ public struct LockedUseBrokerCoordinator: Sendable {
     private var watchdogProtected = false
     private var watchdogLastReport: TimeInterval = 0
     private var guardianGone = false
+    private var watchdogGone = false
+    private var lockedAfterRelease = false
+    private let requiresGate: Bool
+    private var gateOpen = false
+    /// True from the moment that both guards shield the screen until the permit is used or the attempt is over.
+    public private(set) var wantsGate = false
     private var agentDrained = false
     private var machine = LockedUseStateMachine()
     private var registry = LockedUsePermitRegistry()
@@ -58,11 +64,12 @@ public struct LockedUseBrokerCoordinator: Sendable {
     public var stopReason: LockedUseStateMachine.StopReason? { machine.stopReason }
     public var owner: LockedUseStateMachine.Owner? { machine.owner ?? connectionOwner }
 
-    public init(enabled: Bool, backendValidated: Bool, requiresWatchdog: Bool = false, recovery: LockedUseRecoveryRecord? = nil, bootSessionID: String = UUID().uuidString, validationMode: Bool = false) {
+    public init(enabled: Bool, backendValidated: Bool, requiresWatchdog: Bool = false, requiresGate: Bool = false, recovery: LockedUseRecoveryRecord? = nil, bootSessionID: String = UUID().uuidString, validationMode: Bool = false) {
         self.validationMode = validationMode
         machine = .init(validationWait: validationMode)
         prerequisites = .init(enabled: enabled, backendValidated: backendValidated, clientAuthorized: true)
         self.requiresWatchdog = requiresWatchdog
+        self.requiresGate = requiresGate
         self.bootSessionID = bootSessionID
         if let recovery {
             recovering = true
@@ -153,7 +160,7 @@ public struct LockedUseBrokerCoordinator: Sendable {
             registry = LockedUsePermitRegistry()
             connectionOwner = owner
             ownerContext = context; guardianContext = nil; watchdogContext = nil
-            watchdogChallenge = nil; watchdogProtected = false; guardianGone = false; agentDrained = false; recovering = false
+            watchdogChallenge = nil; watchdogProtected = false; guardianGone = false; watchdogGone = false; lockedAfterRelease = false; agentDrained = false; recovering = false
             leaseID = UUID(); guardianChallenge = try randomToken()
             guardianID = nil; releaseSent = false; pluginID = nil; issued = nil
             guardEvidence = nil; observedSession = session
@@ -189,7 +196,8 @@ public struct LockedUseBrokerCoordinator: Sendable {
                         guard guards.healthy, let owner else { throw Failure.denied }
                         recoveryProbePrepared = true
                         try apply(machine.end(owner: owner, reason: .operationFailed))
-                    } else { try apply(machine.guardsPrepared(guards, now: now, deferPermitUntilClaim: true)) }
+                    } else if requiresGate, guards.healthy, !gateOpen { wantsGate = true }
+                    else { try apply(machine.guardsPrepared(guards, now: now, deferPermitUntilClaim: true)) }
                 }
             }
             else { try apply(machine.heartbeat(guards, now: now)) }
@@ -293,6 +301,12 @@ public struct LockedUseBrokerCoordinator: Sendable {
         }
     }
 
+    /// The daemon calls this before each request and tick with the real state of the gate, and then follows wantsGate.
+    public mutating func observeGate(open: Bool) {
+        gateOpen = open
+        if ![.preparing, .authorizing].contains(phase) { wantsGate = false }
+    }
+
     /// A changed authentication policy disables this service epoch. Keep the
     /// cleanup channels alive so old queued unlock work can safely drain.
     public mutating func invalidateInstallation() throws {
@@ -343,14 +357,45 @@ public struct LockedUseBrokerCoordinator: Sendable {
             let wasAccepting = accepting
             let now = receiptTime
             self = .init(enabled: prerequisites.enabled, backendValidated: prerequisites.backendValidated,
-                         requiresWatchdog: requiresWatchdog, bootSessionID: bootSessionID,
+                         requiresWatchdog: requiresWatchdog, requiresGate: requiresGate, bootSessionID: bootSessionID,
                          validationMode: validationMode)
             accepting = wasAccepting
             try tick(now: now)
             return
         }
         if guardianExited == true { try guardianProcessExited() }
+        if recordedWatchdog.map({ hasExited($0.processID) }) == true { try watchdogProcessExited() }
         if ownerExited { try ownerProcessExited() }
+        // A dead guard can't acknowledge its release. Once the relock is confirmed, nothing waits for it.
+        if [.idle, .awaitingManualUnlock].contains(phase) {
+            if guardianGone { guardianID = nil; guardianContext = nil }
+            if watchdogGone { watchdogContext = nil }
+        }
+    }
+
+    private mutating func watchdogProcessExited() throws {
+        watchdogGone = true
+        if let owner, ![.idle, .relocking, .awaitingManualUnlock].contains(phase) {
+            try apply(machine.end(owner: owner, reason: .guardLost))
+        }
+    }
+
+    /// The owner's session as macOS itself registers it. It counts only where no guard is left to report: to finish
+    /// a relock, and to notice that the user logged in since. True means that the screen is open without a shield.
+    public mutating func observeConsole(_ session: LockedUseSession, now: TimeInterval) throws -> Bool {
+        guard let owner, session.state != .unavailable, session.userID == owner.userID,
+              session.auditSessionID == owner.auditSessionID else { return false }
+        if phase == .awaitingManualUnlock {
+            if session.state == .locked { lockedAfterRelease = true }
+            else if lockedAfterRelease, isFullyReleased { try apply(machine.observe(session: session, now: now)) }
+            return false
+        }
+        guard phase == .relocking, guardianContext == nil || guardianGone, watchdogContext == nil || watchdogGone else { return false }
+        observedSession = session
+        if everGranted, session.state == .unlocked { observedUnlocked = true }
+        if agentDrained, unlockWorkDrained, !everGranted || observedUnlocked { try machine.confirmQuiescence(owner: owner) }
+        try apply(machine.observe(session: session, now: now))
+        return session.state == .unlocked
     }
 
     public mutating func guardianProcessExited() throws {

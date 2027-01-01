@@ -24,6 +24,11 @@ test('never implicitly picks up an existing bridge or broadens its policy', () =
   }
 });
 
+test('locked-use takes one known action, and only a Mac has it', () => {
+  for (const args of [[], ['recover'], ['enable', 'now']]) assert.match(run('locked-use', ...args).stderr, /enable, disable or status/);
+  if (process.platform !== 'darwin') assert.match(run('locked-use', 'enable').stderr, /Only a Mac/);
+});
+
 test('configuration checks fail before any engine or listener starts', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'freeuse-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

@@ -11,9 +11,10 @@ public func diagnoseBrokerTask(_ bytes: UnsafeRawPointer?, _ teamBytes: UnsafePo
     guard let task = SecTaskCreateWithAuditToken(nil, token) else { return -2 }
     do {
         let checks = try [
-            ProcessCodeRequirement.allOf { SigningIdentifier("dev.opencomputeruse.locked-use.broker") },
+            ProcessCodeRequirement.allOf { SigningIdentifier("com.fezcodev.freeuse.locked-use.broker") },
             ProcessCodeRequirement.allOf { TeamIdentifier(String(cString: teamBytes)) },
             ProcessCodeRequirement.allOf { ValidationCategory(.developerID) },
+            ProcessCodeRequirement.allOf { ValidationCategory(.development) },
             ProcessCodeRequirement.allOf { ProcessCodeSigningFlags.isSuperset(of: [.isDynamicallyValid]) },
             ProcessCodeRequirement.allOf { ProcessCodeSigningFlags.isSuperset(of: [.isSigned]) },
             ProcessCodeRequirement.allOf { ProcessCodeSigningFlags.isSuperset(of: [.isHardenedRuntimeEnforced]) },

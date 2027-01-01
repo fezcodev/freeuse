@@ -2,7 +2,7 @@ import Foundation
 
 /// Display-only state shared by both shields; never authorizes GUI actions.
 public struct LockedUseShieldStatus: Sendable {
-    public static let message = "Open Computer Use is Using Your Mac\nPress any key or click to unlock"
+    public static let message = "FreeUse is Using Your Mac\nPress any key or click to unlock"
     private var stopping = false
     private var lastMessage: String?
     public init() {}

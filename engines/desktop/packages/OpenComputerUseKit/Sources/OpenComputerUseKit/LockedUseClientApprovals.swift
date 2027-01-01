@@ -52,7 +52,7 @@ public struct LockedUseClientApprovals: Codable, Sendable {
     }
 
     public static func loadInstalled() throws -> LockedUseClientApprovals {
-        try readSecureFile(components: ["Library", "Application Support", "OpenComputerUse", "LockedUse", "clients.json"], owner: 0)
+        try readSecureFile(components: ["Library", "Application Support", "FreeUse", "LockedUse", "clients.json"], owner: 0)
     }
 
     public func verifiedPeer(socket descriptor: Int32, role: Role) throws -> LockedUsePeerIdentity {

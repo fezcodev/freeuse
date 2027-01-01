@@ -7,7 +7,7 @@ import LocalAuthentication
 public final class LockedUseKeychainProbe {
     public enum Failure: Error { case operation(OSStatus), verification }
     private let account = UUID().uuidString
-    private let service = "dev.opencomputeruse.locked-use.validation"
+    private let service = "com.fezcodev.freeuse.locked-use.validation"
     private var secret = Data()
     private var created: [Bool] = []
     public let includesDataProtection: Bool

@@ -7,16 +7,40 @@ import Security
 /// root-owned storage and re-read immediately before and after each mutation.
 public enum LockedUseAuthorizationRules {
     // Non-UI mechanism uses Apple's documented privileged authorization host.
-    public static let remoteMechanism = "OCULockAuth:remote,privileged"
-    public static let loadCheckRight = "dev.opencomputeruse.locked-use.load-check"
-    public static let loadCheckMechanism = "OCULockAuth:load-check,privileged"
-    public static func isOwnedRemoteRule(_ rule: [String: Any], allowLegacy: Bool = false) -> Bool {
-        guard rule["class"] as? String == "evaluate-mechanisms",
-              (rule["shared"] as? NSNumber)?.boolValue == false,
-              let mechanisms = rule["mechanisms"] as? [String] else { return false }
-        return mechanisms == [remoteMechanism] || (allowLegacy && mechanisms == ["OCULockAuth:remote"])
+    public static let remoteMechanism = "FreeUseLockAuth:remote,privileged"
+    public static let loadCheckRight = "com.fezcodev.freeuse.locked-use.load-check"
+    public static let loadCheckMechanism = "FreeUseLockAuth:load-check,privileged"
+    /// The entry in the lock screen's rule. It needs both of the next two.
+    public static let remoteRight = "com.fezcodev.freeuse.locked-use.remote"
+    /// macOS takes a plug-in that it can't find as a yes, so without this gate a lost plug-in would let any password
+    /// open the Mac. The service opens it only for the seconds of an unlock, and macOS asks it first.
+    public static let gateRight = "com.fezcodev.freeuse.locked-use.gate"
+    public static let mechanismRight = "com.fezcodev.freeuse.locked-use.mechanism"
+
+    public static func gate(open: Bool) -> [String: Any] {
+        ["class": open ? "allow" : "deny", "comment": "FreeUse: closed, except while an agent's unlock runs"]
     }
-    public static let remoteRight = "dev.opencomputeruse.locked-use.remote"
+    /// In the order in which they must be written: the entry that uses the others comes last.
+    public static var ownRights: [(name: String, rule: [String: Any])] {
+        [(gateRight, gate(open: false)),
+         (mechanismRight, ["class": "evaluate-mechanisms", "mechanisms": [remoteMechanism], "shared": false,
+             "timeout": 0, "tries": 1, "comment": "FreeUse: asks its service for one unlock"]),
+         (remoteRight, ["class": "rule", "rule": [gateRight, mechanismRight], "k-of-n": 2,
+             "comment": "FreeUse: one unlock for an agent, behind shields"])]
+    }
+
+    public static func isOwn(_ rule: [String: Any], name: String) -> Bool {
+        switch name {
+        case gateRight: return ["allow", "deny"].contains(rule["class"] as? String)
+        case mechanismRight:
+            return rule["class"] as? String == "evaluate-mechanisms" && (rule["shared"] as? NSNumber)?.boolValue == false
+                && rule["mechanisms"] as? [String] == [remoteMechanism]
+        case remoteRight:
+            return rule["class"] as? String == "rule" && rule["rule"] as? [String] == [gateRight, mechanismRight]
+                && (rule["k-of-n"] as? NSNumber)?.intValue == 2
+        default: return false
+        }
+    }
     public enum Failure: Error { case malformed, unsupported, alreadyPresent, changedSincePlanning }
 
     public struct Plan: Codable, Sendable {
@@ -37,12 +61,18 @@ public enum LockedUseAuthorizationRules {
         return .init(original: original, installed: try encode(rule))
     }
 
-    /// Conservative restore: an unrelated installer changing any semantic
-    /// field invalidates the plan. Never overwrite a new authentication policy.
+    /// Restores the original rule. If another program changed the rule since, only our own entry goes, and the
+    /// rest stays as that program left it: a removal must never fail or undo somebody else's change.
     public static func planUninstallation(current: Data, plan: Plan) throws -> Data {
         try validate(plan)
-        guard try equivalent(current, plan.installed) else { throw Failure.changedSincePlanning }
-        return plan.original
+        if try equivalent(current, plan.installed) { return plan.original }
+        var rule = try decode(current)
+        let names = try branches(rule)
+        guard names.contains(remoteRight) else { return current }
+        let others = names.filter { $0 != remoteRight }
+        guard !others.isEmpty else { return plan.original }
+        rule["rule"] = others
+        return try encode(rule)
     }
 
     public static func installationStillApplicable(current: Data, plan: Plan) throws -> Bool {
@@ -56,7 +86,7 @@ public enum LockedUseAuthorizationRules {
     }
 
     public static func loadInstalledPlan() throws -> Plan {
-        let data = try LockedUseSecureStore.read(components: ["Library", "Application Support", "OpenComputerUse", "LockedUse", "authorization-plan.json"])
+        let data = try LockedUseSecureStore.read(components: ["Library", "Application Support", "FreeUse", "LockedUse", "authorization-plan.json"])
         let plan = try JSONDecoder().decode(Plan.self, from: data)
         try validate(plan)
         return plan
@@ -69,10 +99,11 @@ public enum LockedUseAuthorizationRules {
               let policy else { return false }
         let bytes = try PropertyListSerialization.data(fromPropertyList: policy, format: .xml, options: 0)
         guard try installationObserved(current: bytes, plan: plan) else { return false }
-        var remote: CFDictionary?
-        guard AuthorizationRightGet(remoteRight, &remote) == errAuthorizationSuccess,
-              let rule = remote as? [String: Any] else { return false }
-        return isOwnedRemoteRule(rule)
+        return ownRights.allSatisfy { right in
+            var found: CFDictionary?
+            guard AuthorizationRightGet(right.name, &found) == errAuthorizationSuccess, let rule = found as? [String: Any] else { return false }
+            return isOwn(rule, name: right.name)
+        }
     }
 
     private static func validate(_ plan: Plan) throws {

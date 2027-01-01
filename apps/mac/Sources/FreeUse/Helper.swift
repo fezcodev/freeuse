@@ -25,7 +25,14 @@ struct Status: Decodable, Equatable {
     var service, log, engine: String?
 }
 
-struct Checks: Decodable, Equatable { var accessibility, screenshots, browser: Bool? }
+/// Using apps while the Mac is locked. Not there: this build of FreeUse can't.
+struct LockedUse: Decodable, Equatable {
+    var on, works, outdated: Bool
+    /// What FreeUse Guardian still needs from macOS.
+    var missing: [String]
+}
+
+struct Checks: Decodable, Equatable { var accessibility, screenshots, browser: Bool?; var lockedUse: LockedUse? }
 struct Saved: Decodable { var policy: Policy }
 struct Done: Decodable {}
 

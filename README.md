@@ -2,7 +2,7 @@
 
 Browser and desktop control for AI agents. One MCP server exposes the native tools over stdio, SSH, or authenticated HTTP. Run it on the machine with the browser or desktop; the agent can be elsewhere.
 
-**Development preview.** Start with an unpacked Brave extension on Linux or macOS. There is no Chrome Web Store item, public npm release, or signed Mac installer. FreeUse uses a separate native host and socket directory from Open Browser Use. It does not install a service, sign you in, or modify a running bridge.
+**Development preview.** Start with an unpacked Brave extension on Linux or macOS. There is no Chrome Web Store item, public npm release, or signed Mac installer. FreeUse uses a separate native host and socket directory from Open Browser Use. It does not sign you in or modify a running bridge, and installs a service only if you turn on [apps on a locked Mac](#apps-on-a-locked-mac).
 
 ## Try the browser from source
 
@@ -63,7 +63,7 @@ FreeUse packages the [upstream engines](UPSTREAM.md) and passes their tools thro
 
 - **Browser:** Start with `name_session` and `user_tabs`. Use `open_tab` or `claim_tab`, inspect the page with `page_info`, and use `cdp` or `run_action_plan` for interaction. Finish with `finalize_tabs`. The browser accepts at most 1 MiB per request, counted as JSON. A larger one fails with an error, so send the data in parts.
   - **Idle tabs:** FreeUse keeps a background tab visible to its page while an agent uses it: from the first mouse or key command on, or with `autoFocusEmulation: true` from `open_tab` and `claim_tab` on. After about 5 minutes without a call on that tab, also when the agent is gone, the page counts as hidden again. Its timers slow down, and animations and muted videos stop. Downloads, sound and form entries stay. The next call makes the page visible again first; some sites then load their data again. To keep a page working while no calls come, the agent sends `Emulation.setFocusEmulationEnabled` with `enabled: true` through `cdp` itself. That tab then stays awake until `close_tab` or `finalize_tabs`, even if the agent dies.
-- **Mac apps:** Build with `npm run build` (macOS 14+, Swift 6.2). The engine is `.build/FreeUse.app`; start it only from inside that folder, because macOS lets just one process of a bare executable take screenshots. It never hands calls to an installed Open Computer Use. For an app-only config use `node bin/freeuse.mjs setup --config ~/.config/freeuse/apps.json --desktop-only --allow com.apple.calculator`. For a combined config omit `--desktop-only` and repeat the same allowlist on both setup runs. Then install [the FreeUse app](#the-freeuse-app-for-macos), which leads through the two permissions that macOS asks for. FreeUse can't use apps while the Mac is locked, or while Locked Use of Open Computer Use is installed. Several agents can take screenshots at the same time, also of the same app. If macOS delivers no picture within 5 s, the result says so and still has the tree. Upstream desktop actions can change focus or move the pointer. For a series of keys, pass `read_back: false` to `press_key`: each call then returns only `ok`, without tree or screenshot. Check the result with `get_app_state` after the last key.
+- **Mac apps:** Build with `npm run build` (macOS 14+, Swift 6.2). The engine is `.build/FreeUse.app`; start it only from inside that folder, because macOS lets just one process of a bare executable take screenshots. It never hands calls to an installed Open Computer Use. For an app-only config use `node bin/freeuse.mjs setup --config ~/.config/freeuse/apps.json --desktop-only --allow com.apple.calculator`. For a combined config omit `--desktop-only` and repeat the same allowlist on both setup runs. Then install [the FreeUse app](#the-freeuse-app-for-macos), which leads through the two permissions that macOS asks for. While the Mac is locked, FreeUse can't use apps, unless you [turn that on](#apps-on-a-locked-mac). Several agents can take screenshots at the same time, also of the same app. If macOS delivers no picture within 5 s, the result says so and still has the tree. Upstream desktop actions can change focus or move the pointer. For a series of keys, pass `read_back: false` to `press_key`: each call then returns only `ok`, without tree or screenshot. Check the result with `get_app_state` after the last key.
 - **Several tabs at once:** Calls to `navigate`, `wait_load`, `page_info` and `cdp` that name different tabs with `tab_id` run side by side, up to 6 per session. Navigations to one site are limited to 3 at once, and to one URL to 1. Calls on one tab keep their order. The timeouts of parallel `wait_load` calls run one after another, so a page that never loads can take about a minute to fail. Every other call runs alone, including `cdp` methods that reach beyond the tab, such as `Target.*` or cookies.
 
 ## The FreeUse app for macOS
@@ -78,11 +78,45 @@ node bin/freeuse.mjs app --config ~/.config/freeuse/config.json
 The second command puts `FreeUse.app` into `/Applications`, or into `~/Applications` if you can't write there, and links it to that configuration. Run it again after an update, or after moving the checkout. It replaces only FreeUse's own app, and brings a running one back in the menu bar.
 
 - **Permissions:** Press **Allow** in the app. It opens System Settings and shows what to do there. The permissions belong to the engine, `.build/FreeUse.app`, and not to the app, the terminal or Node.js. So a new version of the app or the server keeps them. With the default ad hoc signature, a new build of the engine loses both. `make` therefore builds it again only if its source has changed. To keep the permissions also then, build with `CODESIGN_IDENTITY="certificate name" npm run build`; a self-made code signing certificate is enough. Remove `.build/FreeUse.app` first when you change the certificate.
-- **Who can change access:** only somebody at the Mac. Whatever gives agents more needs Touch ID or the password: resuming, allowing an app, and turning on the browser, Mac apps or Agent Display. Pausing and taking away take effect at once. Agents can't use the FreeUse app, and no MCP or HTTP call changes these settings.
+- **Who can change access:** only somebody at the Mac. Whatever gives agents more needs Touch ID or the password: resuming, allowing an app, and turning on the browser, Mac apps or Agent Display. Pausing and taking away take effect at once. Only [apps on a locked Mac](#apps-on-a-locked-mac) also needs the password to be turned off, because that removes parts of the system; to stop agents there at once, pause them. Agents can't use the FreeUse app, and no MCP or HTTP call changes these settings.
 - **Menu bar icon:** With it, the app opens at login. Turn it off in Settings, or drag it out of the menu bar with ⌘ held down. Open FreeUse again to get its window back.
 - **Quitting** the app does not stop agents. Pause does.
 
-The app changes the configuration file, and a running server follows it with the next call. It starts `bin/freeuse.mjs` for this, over a pipe that only the app has. If a LaunchAgent runs `serve` with the same configuration, the app also finds its log and can start it. FreeUse still installs no service itself.
+The app changes the configuration file, and a running server follows it with the next call. It starts `bin/freeuse.mjs` for this, over a pipe that only the app has. If a LaunchAgent runs `serve` with the same configuration, the app also finds its log and can start it.
+
+## Apps on a locked Mac
+
+Off by default. When it is on, an agent can use the allowed apps while the Mac is locked: FreeUse unlocks the screen behind a shield that covers every display, and locks it again when the agent's turn ends, 30 s after its last call, or as soon as someone moves the mouse or presses a key. After that, agents have to wait until you have logged in. One agent at a time can use the locked Mac. After a restart, nothing works until you have logged in once.
+
+It needs a certificate from Apple in your keychain; a free "Apple Development" one is meant to be enough. Build the engine with it, this time and every later time:
+
+```sh
+make desktop LOCKED_USE=1 CODESIGN_IDENTITY="Apple Development: …"
+```
+
+Then turn on **Use apps while the Mac is locked** in the settings of the FreeUse app, or use the commands. macOS asks for an administrator's password, also to turn it off.
+
+```sh
+node bin/freeuse.mjs locked-use enable
+node bin/freeuse.mjs locked-use status
+node bin/freeuse.mjs locked-use disable   # removes everything again
+```
+
+Turning it on installs a system service and a lock screen plug-in, and adds the plug-in in front of the normal password entry, which stays. Then allow **FreeUse Guardian**, which draws the shield and watches the mouse and keyboard, under Accessibility and Input Monitoring. Without your password, no agent can turn it on, and no MCP tool does. It refuses while Locked Use of Open Computer Use is installed; remove that first.
+
+The plug-in alone can't open the Mac. macOS takes a plug-in that has gone missing as a yes, for instance after an update. So a second rule stands in front of it that says no, and the service lifts it only for the seconds of an agent's unlock. Delete the plug-in's files only after its rules, as `disable` does.
+
+A new build does not replace the installed parts. When the app or `status` says that they differ, turn it off and on again. If your password ever fails to unlock the screen, restart the Mac: the login window after a restart does not use the plug-in. If you can't get to the Mac, `sudo "/Library/Application Support/FreeUse/LockedUse/OCULockInstaller" recover` does the same as `disable` over SSH. If that fails too, this removes the parts by hand; the first two lines assume that no other program has an entry in the rule:
+
+```sh
+security authorizationdb read system.login.screensaver > ~/rule.plist && plutil -replace rule -json '["use-login-window-ui"]' ~/rule.plist
+sudo security authorizationdb write system.login.screensaver < ~/rule.plist
+for right in remote mechanism gate; do sudo security authorizationdb remove com.fezcodev.freeuse.locked-use.$right; done
+sudo launchctl bootout system/com.fezcodev.freeuse.locked-use.broker
+sudo rm -rf "/Library/Application Support/FreeUse" /Library/Security/SecurityAgentPlugins/FreeUseLockAuth.bundle /Library/LaunchDaemons/com.fezcodev.freeuse.locked-use.broker.plist
+```
+
+**The allowlist is weaker here.** The service checks that FreeUse's signed engine asks, not who started the engine. So any program that runs under your account can use the engine on the locked Mac, also for apps that your allowlist leaves out.
 
 ## Trust boundaries
 

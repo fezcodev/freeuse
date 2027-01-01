@@ -6,7 +6,7 @@ import os
 /// Root RPC runs on a separate queue. A wedged or restarting Broker cannot
 /// delay the watchdog's inherited-pipe heartbeat deadline or native relock.
 final class WatchdogBrokerLink: @unchecked Sendable {
-    private let logger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "WatchdogBroker")
+    private let logger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "WatchdogBroker")
     private var reportedFailure = false
     private let mutex = NSLock()
     private let bootstrap: LockedUseGuardianBootstrap

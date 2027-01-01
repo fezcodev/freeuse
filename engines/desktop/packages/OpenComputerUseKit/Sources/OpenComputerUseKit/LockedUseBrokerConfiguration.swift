@@ -19,7 +19,7 @@ public struct LockedUseBrokerConfiguration: Codable, Sendable {
     }
 
     public static func loadInstalled() throws -> Self {
-        let data = try LockedUseSecureStore.read(components: ["Library", "Application Support", "OpenComputerUse", "LockedUse", "configuration.json"])
+        let data = try LockedUseSecureStore.read(components: ["Library", "Application Support", "FreeUse", "LockedUse", "configuration.json"])
         let value = try JSONDecoder().decode(Self.self, from: data)
         guard value.schemaVersion == 1 else { throw LockedUseClientApprovals.Failure.invalidRecord }
         return value

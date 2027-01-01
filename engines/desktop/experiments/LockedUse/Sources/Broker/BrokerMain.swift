@@ -37,8 +37,8 @@ enum BrokerError: Error { case message(String) }
 
 /// All mutable state lives on this one queue, independent of GUI tool actions.
 private final class BrokerServer: @unchecked Sendable {
-    private let logger = Logger(subsystem: "dev.opencomputeruse.locked-use", category: "Broker")
-    private let queue = DispatchQueue(label: "dev.opencomputeruse.locked-use.broker")
+    private let logger = Logger(subsystem: "com.fezcodev.freeuse.locked-use", category: "Broker")
+    private let queue = DispatchQueue(label: "com.fezcodev.freeuse.locked-use.broker")
     private let approvals: LockedUseClientApprovals
     private var coordinator: LockedUseBrokerCoordinator
     private var listeners: [DispatchSourceRead] = []
@@ -59,13 +59,19 @@ private final class BrokerServer: @unchecked Sendable {
     private var recoverySeed: LockedUseRecoveryRecord?
     private var ownerClientToken: Data?
     private var lastRecoveryData: Data?
+    private var lastLockRequest = -Double.infinity
     private let instanceLock: Int32
+    /// Never opened for a plug-in that is gone or changed: macOS would take that as a yes.
+    private let gate = LockedUseGate { open in
+        if open, let team = try LockedUseSigningIdentity.current().teamIdentifier { _ = try LockedUseComponentValidation.current(team: team) }
+        try LockedUseGate.writeRule(open: open)
+    }
 
     init(approvals: LockedUseClientApprovals, enabled: Bool, backendValidated: Bool, validationMode: Bool) throws {
         self.approvals = approvals
-        coordinator = .init(enabled: enabled, backendValidated: backendValidated, requiresWatchdog: true, validationMode: validationMode)
+        coordinator = .init(enabled: enabled, backendValidated: backendValidated, requiresWatchdog: true, requiresGate: true, validationMode: validationMode)
         try Self.validateRunDirectory()
-        let fd = open("/Library/Application Support/OpenComputerUse/LockedUse/run/broker.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let fd = open("/Library/Application Support/FreeUse/LockedUse/run/broker.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw BrokerError.message("instance lock unavailable") }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_uid == 0, info.st_mode & S_IFMT == S_IFREG,
@@ -79,14 +85,16 @@ private final class BrokerServer: @unchecked Sendable {
         if let record = recoverySeed, record.bootSessionID != bootID {
             // A kernel reboot destroys the old GUI session and queued native
             // authorization work. A new completed login is a separate epoch.
-            guard unlink("/Library/Application Support/OpenComputerUse/LockedUse/lease-recovery.json") == 0 else { throw BrokerError.message("old boot recovery fence unavailable") }
+            guard unlink("/Library/Application Support/FreeUse/LockedUse/lease-recovery.json") == 0 else { throw BrokerError.message("old boot recovery fence unavailable") }
             recoverySeed = nil
         }
         ownerClientToken = recoverySeed?.originalClientToken
-        coordinator = .init(enabled: enabled, backendValidated: backendValidated, requiresWatchdog: true, recovery: recoverySeed, bootSessionID: bootID, validationMode: validationMode)
+        coordinator = .init(enabled: enabled, backendValidated: backendValidated, requiresWatchdog: true, requiresGate: true, recovery: recoverySeed, bootSessionID: bootID, validationMode: validationMode)
     }
 
     func start() throws {
+        // The last service may have died while the gate was open.
+        gate.set(open: false)
         policyMonitor.refresh()
         for endpoint in [LockedUseIPCEndpoint.agent, .guardian, .plugin, .observer, .admin] {
             let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -118,7 +126,9 @@ private final class BrokerServer: @unchecked Sendable {
             guard let self else { return }
             do {
                 let previousPhase = self.coordinator.phase
+                self.coordinator.observeGate(open: self.gate.isOpen)
                 defer {
+                    self.followGate()
                     self.updateTimerCadence()
                     if previousPhase != self.coordinator.phase {
                         self.logger.notice("phase=\(self.coordinator.phase.rawValue, privacy: .public) stopReason=\(self.coordinator.stopReason?.rawValue ?? "none", privacy: .public)")
@@ -146,6 +156,10 @@ private final class BrokerServer: @unchecked Sendable {
                 try self.coordinator.pollRecordedProcesses { pid in
                     kill(pid, 0) != 0 && errno == ESRCH
                 }
+                if let owner = self.coordinator.owner, [.relocking, .awaitingManualUnlock].contains(self.coordinator.phase),
+                   try self.coordinator.observeConsole(.console(userID: owner.userID, auditSessionID: owner.auditSessionID), now: now) {
+                    self.lockScreen(of: owner, now: now)
+                }
                 try self.persistRecovery()
                 try self.persistValidation()
             }
@@ -154,6 +168,25 @@ private final class BrokerServer: @unchecked Sendable {
         self.timer = timer
         updateTimerCadence()
         timer.resume()
+    }
+
+    /// Only a process in the user's session can lock its screen, so the service starts one there.
+    private func lockScreen(of owner: LockedUseStateMachine.Owner, now: TimeInterval) {
+        guard now - lastLockRequest >= 1 else { return }
+        lastLockRequest = now
+        let request = Process()
+        request.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        request.arguments = ["asuser", String(owner.userID), "/usr/bin/sudo", "-n", "-u", "#\(owner.userID)",
+            "/Library/Application Support/FreeUse/LockedUse/FreeUse Guardian.app/Contents/MacOS/OCUGuardian", "--request-lock"]
+        request.standardInput = FileHandle.nullDevice
+        request.standardOutput = FileHandle.nullDevice
+        request.standardError = FileHandle.nullDevice
+        logger.error("unshieldedScreen lockRequested started=\((try? request.run()) != nil, privacy: .public)")
+    }
+
+    private func followGate() {
+        coordinator.observeGate(open: gate.isOpen)
+        gate.set(open: coordinator.wantsGate)
     }
 
     private func updateTimerCadence() {
@@ -233,7 +266,7 @@ private final class BrokerServer: @unchecked Sendable {
         case .observer: return try approvals.verifiedPeer(socket: fd, role: .client)
         case .admin:
             guard let team = try LockedUseSigningIdentity.current().teamIdentifier else { throw BrokerError.message("signer unavailable") }
-            let requirement = "identifier \"dev.opencomputeruse.locked-use.installer\" and anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+            let requirement = "identifier \"com.fezcodev.freeuse.locked-use.installer\" and anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
             let peer = try LockedUsePeerIdentity.verified(socket: fd, requirement: requirement)
             guard peer.userID == 0, peer.hardenedRuntime, !peer.permitsCodeInjection else { throw BrokerError.message("untrusted installer") }
             return peer
@@ -312,6 +345,7 @@ private final class BrokerServer: @unchecked Sendable {
                 if connection.endpoint == .admin && ![LockedUseIPCMessage.Operation.status, .disable].contains(request.operation) { throw BrokerError.message("invalid installer request") }
                 if connection.endpoint == .observer && request.operation != .status { throw BrokerError.message("observer cannot mutate") }
                 let previousPhase = coordinator.phase
+                coordinator.observeGate(open: gate.isOpen)
                 let reply: LockedUseIPCReply
                 do {
                     if [.begin, .beginRecoveryProbe, .beginUnshieldedDiagnostic, .pluginClaim, .pluginConsume].contains(request.operation) { try checkInstallationPolicy() }
@@ -330,6 +364,7 @@ private final class BrokerServer: @unchecked Sendable {
                     reply = .init(id: request.id, result: .denied, phase: coordinator.phase,
                         detail: "Request denied by Broker policy")
                 }
+                followGate()
                 updateTimerCadence()
                 if previousPhase != coordinator.phase {
                     logger.notice("phase=\(self.coordinator.phase.rawValue, privacy: .public) stopReason=\(self.coordinator.stopReason?.rawValue ?? "none", privacy: .public)")
@@ -373,7 +408,7 @@ private final class BrokerServer: @unchecked Sendable {
     private func persistRecovery() throws {
         if let context = coordinator.recordedOwner,
            let token = connections[context.id]?.clientAuditToken { ownerClientToken = token }
-        let path = "/Library/Application Support/OpenComputerUse/LockedUse/lease-recovery.json"
+        let path = "/Library/Application Support/FreeUse/LockedUse/lease-recovery.json"
         if let token = ownerClientToken, let record = coordinator.recoveryRecord(clientToken: token) {
             _ = try record.validated()
             let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
@@ -385,7 +420,7 @@ private final class BrokerServer: @unchecked Sendable {
             if unlink(path) != 0, errno != ENOENT { throw BrokerError.message("recovery fence removal failed") }
             lastRecoveryData = nil; recoverySeed = nil
         } else { return }
-        let directory = open("/Library/Application Support/OpenComputerUse/LockedUse", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let directory = open("/Library/Application Support/FreeUse/LockedUse", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard directory >= 0 else { throw BrokerError.message("recovery directory unavailable") }
         let synced = fsync(directory); Darwin.close(directory)
         guard synced == 0 else { throw BrokerError.message("recovery directory durability unavailable") }
@@ -496,7 +531,7 @@ private final class BrokerServer: @unchecked Sendable {
         var fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { throw BrokerError.message("root directory unavailable") }
         defer { Darwin.close(fd) }
-        for component in ["Library", "Application Support", "OpenComputerUse", "LockedUse", "run"] {
+        for component in ["Library", "Application Support", "FreeUse", "LockedUse", "run"] {
             let next = openat(fd, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             guard next >= 0 else { throw BrokerError.message("installer runtime directory missing") }
             var info = stat()
