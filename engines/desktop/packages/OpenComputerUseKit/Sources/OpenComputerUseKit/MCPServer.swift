@@ -3,9 +3,11 @@ import Foundation
 let computerUseServerInstructions = """
 Computer Use tools let you interact with macOS apps by performing UI actions.
 
-Call `get_app_state` (or `query` when targeting a specific window) before acting on an app, and re-observe after navigation, modals, idle gaps, or failed actions so element indices stay current.
+Call `get_app_state` or `query` before acting on an app, and re-observe after navigation, modals, idle gaps, or failed actions so element indices stay current.
 
-The available tools are list_apps, get_app_state, click, perform_secondary_action, scroll, drag, type_text, press_key, set_value, select_text, and query.
+The available tools are list_apps, get_app_state, click, perform_secondary_action, scroll, drag, type_text, press_key, set_value, select_text, query, and list_windows.
+
+When an app has several windows, find the one you want with `list_windows` and pass its `window_id` to every `get_app_state` and `query`. Without it, `get_app_state` reads the app's focused window.
 
 Computer Use tools can interact with apps in the background while the user keeps working in other apps. Avoid disrupting the user's active session (such as stealing focus or overwriting their clipboard) unless they asked you to.
 
