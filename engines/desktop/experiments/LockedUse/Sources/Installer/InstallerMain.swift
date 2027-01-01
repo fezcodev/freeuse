@@ -404,7 +404,6 @@ struct InstallerMain {
         guard status.result != .denied, status.phase == .idle || status.phase == .awaitingManualUnlock else { throw InstallError.changedPolicy }
         let plan = try LockedUseAuthorizationRules.loadInstalledPlan()
         let original = try LockedUseAuthorizationRules.planUninstallation(current: readRight(screensaver), plan: plan)
-        _ = try verify(plugin, id: "com.fezcodev.freeuse.locked-use.authorization", team: team)
         let reference = try authorization(); defer { AuthorizationFree(reference, []) }
         try setRight(screensaver, data: original, authorization: reference)
         try run("/bin/launchctl", ["bootout", "system/" + service])
@@ -432,10 +431,8 @@ struct InstallerMain {
         } else if checkFound != errAuthorizationDenied { throw InstallError.authentication(checkFound) }
         // StagedPlugins is OS-managed and protected even from administrator
         // removal. authd watches the source and removes its own staged copy.
-        if FileManager.default.fileExists(atPath: plugin.path) {
-            _ = try verify(plugin, id: "com.fezcodev.freeuse.locked-use.authorization", team: team)
-            try FileManager.default.removeItem(at: plugin)
-        }
+        // No signature check: a damaged plug-in has to go too. The name is ours, and only root can write there.
+        if FileManager.default.fileExists(atPath: plugin.path) { try FileManager.default.removeItem(at: plugin) }
         if FileManager.default.fileExists(atPath: daemon.path) { try FileManager.default.removeItem(at: daemon) }
         try trustedTreeShallow(root)
         try FileManager.default.removeItem(at: root)

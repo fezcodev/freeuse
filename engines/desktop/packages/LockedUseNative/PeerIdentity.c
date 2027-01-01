@@ -1,6 +1,8 @@
 #include "LockedUseNative.h"
 #include <bsm/libbsm.h>
 #include <errno.h>
+#include <libproc.h>
+#include <signal.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <string.h>
@@ -24,6 +26,15 @@ int ocu_copy_peer_identity(int socket_fd, OCUPeerIdentity *out) {
     out->audit_session_id = audit_token_to_asid(token);
     out->process_id = audit_token_to_pid(token);
     return 0;
+}
+
+int ocu_kill_process(const void *audit_token) {
+    audit_token_t token;
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    memcpy(&token, audit_token, sizeof(token));
+    /* Fails if the process is gone, or its pid belongs to another one now. */
+    if (proc_pidpath_audittoken(&token, path, sizeof(path)) <= 0) return -1;
+    return kill(audit_token_to_pid(token), SIGKILL);
 }
 
 int ocu_has_mutating_acl(int file_fd) {

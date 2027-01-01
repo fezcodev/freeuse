@@ -15,9 +15,9 @@ FreeUse's own Locked Use, which uses apps on a locked Mac, is built from `engine
 - **Names:** its own identifiers, folders, service, plug-in and login rule, so that it never touches an installed Open Computer Use. The installer refuses while Locked Use of Open Computer Use is present.
 - **One looser check:** the lock screen plug-in accepts the service with an Apple Development certificate, and not only with a Developer ID. Name, team, hardened runtime, library validation and the refusal of debuggable code are unchanged. Each build with `LOCKED_USE=1` runs these cases (`engines/desktop/scripts/locked-use.sh`).
 - **A gate in front of the plug-in:** upstream's login rule asks only the plug-in. macOS takes a missing plug-in as a yes, and then any password opens the Mac (seen on macOS 26.7.3 and 27.0.1). FreeUse's rule also needs a second entry that stands on "deny". The service sets it to "allow" once both guards shield the screen, and back as soon as the permit is used.
-- **Dead guards:** the service locks the Mac itself when both guard processes die, and a dead guard no longer blocks later use or removal.
+- **Dead guards:** the service locks the Mac itself when both guard processes die. If the screen is still open 5 s after a relock began, it first ends the engine and the guards, which may be frozen. And a dead guard no longer blocks later use or removal.
 - **A release without its press:** upstream's guards stop everything when they see only the release of their own Return key, which happened in about 1 of 15 unlocks and kept agents out until the next login. FreeUse's guards accept it once, with their secret tag.
-- **Removal:** takes out only FreeUse's own entry if another program has changed the login rule since. A failed installation removes itself.
+- **Removal:** takes out only FreeUse's own entry if another program has changed the login rule since. It also works with a damaged plug-in. A failed installation removes itself.
 - **One engine for each session:** the engine is its own client, instead of a shared app agent.
 - **Left out:** the upstream build scripts, and the commands `certify`, `settings` and `recover`; `disable` does the work of `recover`.
 

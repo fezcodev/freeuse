@@ -33,6 +33,7 @@ public struct LockedUseBrokerCoordinator: Sendable {
     private var guardianGone = false
     private var watchdogGone = false
     private var lockedAfterRelease = false
+    private var relockingSince: TimeInterval?
     private let requiresGate: Bool
     private var gateOpen = false
     /// True from the moment that both guards shield the screen until the permit is used or the attempt is over.
@@ -160,7 +161,7 @@ public struct LockedUseBrokerCoordinator: Sendable {
             registry = LockedUsePermitRegistry()
             connectionOwner = owner
             ownerContext = context; guardianContext = nil; watchdogContext = nil
-            watchdogChallenge = nil; watchdogProtected = false; guardianGone = false; watchdogGone = false; lockedAfterRelease = false; agentDrained = false; recovering = false
+            watchdogChallenge = nil; watchdogProtected = false; guardianGone = false; watchdogGone = false; lockedAfterRelease = false; relockingSince = nil; agentDrained = false; recovering = false
             leaseID = UUID(); guardianChallenge = try randomToken()
             guardianID = nil; releaseSent = false; pluginID = nil; issued = nil
             guardEvidence = nil; observedSession = session
@@ -396,6 +397,17 @@ public struct LockedUseBrokerCoordinator: Sendable {
         if agentDrained, unlockWorkDrained, !everGranted || observedUnlocked { try machine.confirmQuiescence(owner: owner) }
         try apply(machine.observe(session: session, now: now))
         return session.state == .unlocked
+    }
+
+    /// Whom the service has to end because the screen is still open 5 s after the relock began. A frozen process does
+    /// not lock, does not exit, and keeps its dead children in the process list, so that they seem to live.
+    public mutating func overdueProcesses(_ session: LockedUseSession, now: TimeInterval) -> [Context] {
+        guard phase == .relocking, let owner else { return [] }
+        let since = relockingSince ?? now
+        relockingSince = since
+        guard now - since >= 5, session.state == .unlocked, session.userID == owner.userID,
+              session.auditSessionID == owner.auditSessionID else { return [] }
+        return [ownerContext, guardianContext, watchdogContext].compactMap { $0 }
     }
 
     public mutating func guardianProcessExited() throws {

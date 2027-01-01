@@ -156,9 +156,12 @@ private final class BrokerServer: @unchecked Sendable {
                 try self.coordinator.pollRecordedProcesses { pid in
                     kill(pid, 0) != 0 && errno == ESRCH
                 }
-                if let owner = self.coordinator.owner, [.relocking, .awaitingManualUnlock].contains(self.coordinator.phase),
-                   try self.coordinator.observeConsole(.console(userID: owner.userID, auditSessionID: owner.auditSessionID), now: now) {
-                    self.lockScreen(of: owner, now: now)
+                if let owner = self.coordinator.owner, [.relocking, .awaitingManualUnlock].contains(self.coordinator.phase) {
+                    let console = LockedUseSession.console(userID: owner.userID, auditSessionID: owner.auditSessionID)
+                    for process in self.coordinator.overdueProcesses(console, now: now) where process.auditToken.withUnsafeBytes({ ocu_kill_process($0.baseAddress!) }) == 0 {
+                        self.logger.error("relockOverdue killed=\(process.processID, privacy: .public)")
+                    }
+                    if try self.coordinator.observeConsole(console, now: now) { self.lockScreen(of: owner, now: now) }
                 }
                 try self.persistRecovery()
                 try self.persistValidation()

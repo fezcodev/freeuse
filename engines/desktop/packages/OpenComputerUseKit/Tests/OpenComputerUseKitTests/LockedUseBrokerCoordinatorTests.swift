@@ -271,6 +271,34 @@ final class LockedUseBrokerCoordinatorTests: XCTestCase {
         XCTAssertNoThrow(try broker.handle(.init(operation: .begin, session: locked), context: agent, now: 4))
     }
 
+    func testFrozenProcessesAreEndedWhenTheScreenStaysOpen() throws {
+        var broker = LockedUseBrokerCoordinator(enabled: true, backendValidated: true, requiresWatchdog: true)
+        _ = try active(&broker)
+        XCTAssertTrue(broker.overdueProcesses(unlocked, now: 100).isEmpty, "An agent at work is not overdue")
+        // The frozen engine keeps the dead main guard in the process list, so only the watchdog seems gone.
+        try broker.disconnected(try XCTUnwrap(broker.recordedGuardian))
+        try broker.pollRecordedProcesses { $0 == 12 }
+        XCTAssertEqual(broker.phase, .relocking)
+        XCTAssertFalse(try broker.observeConsole(unlocked, now: 2), "The main guard seems to live")
+        XCTAssertTrue(broker.overdueProcesses(unlocked, now: 2).isEmpty)
+        XCTAssertTrue(broker.overdueProcesses(unlocked, now: 6.9).isEmpty)
+        XCTAssertTrue(broker.overdueProcesses(locked, now: 7).isEmpty, "A locked screen is no reason")
+        XCTAssertTrue(broker.overdueProcesses(.init(state: .unlocked, userID: 502, auditSessionID: 43), now: 7).isEmpty)
+        XCTAssertEqual(broker.overdueProcesses(unlocked, now: 7).map(\.processID), [10, 11, 12])
+        try broker.pollRecordedProcesses { _ in true }
+        XCTAssertTrue(try broker.observeConsole(unlocked, now: 7.1))
+        XCTAssertFalse(try broker.observeConsole(locked, now: 7.3))
+        XCTAssertEqual(broker.phase, .awaitingManualUnlock)
+        XCTAssertTrue(broker.overdueProcesses(unlocked, now: 60).isEmpty, "The user has logged in")
+        try broker.pollRecordedProcesses { _ in true }
+        XCTAssertFalse(try broker.observeConsole(locked, now: 61))
+        XCTAssertFalse(try broker.observeConsole(unlocked, now: 62))
+        _ = try broker.handle(.init(operation: .begin, session: locked), context: agent, now: 63)
+        try broker.disconnected(agent)
+        XCTAssertEqual(broker.phase, .relocking)
+        XCTAssertTrue(broker.overdueProcesses(unlocked, now: 64).isEmpty, "Each relock has its own 5 s")
+    }
+
     func testDeadWatchdogDoesNotKeepLaterLeasesOut() throws {
         var broker = LockedUseBrokerCoordinator(enabled: true, backendValidated: true, requiresWatchdog: true)
         let lease = try active(&broker)

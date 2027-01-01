@@ -106,11 +106,14 @@ Turning it on installs a system service and a lock screen plug-in, and adds the 
 
 The plug-in alone can't open the Mac. macOS takes a plug-in that has gone missing as a yes, for instance after an update. So a second rule stands in front of it that says no, and the service lifts it only for the seconds of an agent's unlock. Delete the plug-in's files only after its rules, as `disable` does.
 
-A new build does not replace the installed parts. When the app or `status` says that they differ, turn it off and on again. If your password ever fails to unlock the screen, restart the Mac: the login window after a restart does not use the plug-in. If you can't get to the Mac, `sudo "/Library/Application Support/FreeUse/LockedUse/OCULockInstaller" recover` does the same as `disable` over SSH. If that fails too, this removes the parts by hand; the first two lines assume that no other program has an entry in the rule:
+A new build does not replace the installed parts. When the app or `status` says that they differ, turn it off and on again. Before you renew the certificate, turn it off; then renew, build, and turn it on.
+
+If the shield ever stays, type your password and press Return although you see nothing, wait 10 s, and log in. If your password ever fails to unlock the screen, restart the Mac: the login window after a restart does not use the plug-in. If you can't get to the Mac, `sudo "/Library/Application Support/FreeUse/LockedUse/OCULockInstaller" recover` does the same as `disable` over SSH. If that fails too, this removes the parts by hand, and leaves the entries of other programs in the login rule:
 
 ```sh
-security authorizationdb read system.login.screensaver > ~/rule.plist && plutil -replace rule -json '["use-login-window-ui"]' ~/rule.plist
-sudo security authorizationdb write system.login.screensaver < ~/rule.plist
+security authorizationdb read system.login.screensaver > ~/rule.plist
+i=$(plutil -extract rule json -o - ~/rule.plist | tr , '\n' | grep -n com.fezcodev.freeuse | cut -d: -f1)
+[ -z "$i" ] || { plutil -remove rule.$((i - 1)) ~/rule.plist && sudo security authorizationdb write system.login.screensaver < ~/rule.plist; }
 for right in remote mechanism gate; do sudo security authorizationdb remove com.fezcodev.freeuse.locked-use.$right; done
 sudo launchctl bootout system/com.fezcodev.freeuse.locked-use.broker
 sudo rm -rf "/Library/Application Support/FreeUse" /Library/Security/SecurityAgentPlugins/FreeUseLockAuth.bundle /Library/LaunchDaemons/com.fezcodev.freeuse.locked-use.broker.plist
