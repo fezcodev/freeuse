@@ -49,6 +49,18 @@ test("different tabs overlap, and one tab keeps its order", async () => {
   assert.deepEqual(sent, ["a1", "b1", "b2", "a2", "a3"]);
 });
 
+test("calls to an iframe keep their order with the calls to its tab", async () => {
+  const { call, sent, finish } = engine();
+  call("a1", "cdp", { tab_id: 1, frame_id: "f", method: "Runtime.evaluate" });
+  call("a2", ...evaluate(1));
+  call("a3", "page_info", { tab_id: 1, frames: true });
+  call("a4", "cdp", { tab_id: 1, frame_id: "g", method: "Input.dispatchMouseEvent" });
+  call("b1", ...evaluate(2));
+  assert.deepEqual(sent, ["a1", "b1"]);
+  for (const label of ["a1", "a2", "a3"]) await finish(label);
+  assert.deepEqual(sent, ["a1", "b1", "a2", "a3", "a4"]);
+});
+
 test("every other call waits for all before it and holds back all after it", async () => {
   const alone = [
     ["open_tab"], ["claim_tab", { tab_id: 9 }], ["close_tab", { tab_id: 9 }], ["finalize_tabs"], ["turn_ended"], ["tabs"],

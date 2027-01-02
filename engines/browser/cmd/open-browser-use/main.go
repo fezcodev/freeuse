@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2121,7 +2122,19 @@ func (runner *actionRunner) runPageInfoAction(args []string) (map[string]any, in
 	if result, _ := response["result"].(map[string]any); err == nil && result["exceptionDetails"] != nil {
 		err = &callFailure{reason: "the page's own code broke the reading of it", advice: "Try cdp with Runtime.evaluate.", answered: true}
 	}
-	return response, tabID, err
+	if err != nil || !slices.Contains(args, "--frames") {
+		return response, tabID, err
+	}
+	frames, _, err := runner.invoke("getFrames", map[string]any{"tabId": tabID})
+	if err != nil {
+		return frames, tabID, err
+	}
+	result, _ := response["result"].(map[string]any)
+	object, _ := result["result"].(map[string]any)
+	if value, ok := object["value"].(map[string]any); ok {
+		value["frames"] = frames["result"]
+	}
+	return response, tabID, nil
 }
 
 func (runner *actionRunner) runCDPAction(args []string) (map[string]any, int, error) {
@@ -2144,8 +2157,16 @@ func (runner *actionRunner) runCDPAction(args []string) (map[string]any, int, er
 	if response, err := runner.attach(tabID); err != nil {
 		return response, tabID, err
 	}
+	target := map[string]any{"tabId": tabID}
+	if slices.ContainsFunc(args, func(arg string) bool { return arg == "--frame-id" || strings.HasPrefix(arg, "--frame-id=") }) {
+		frameID := stringFlag(args, "--frame-id")
+		if frameID == "" {
+			return nil, 0, errors.New("--frame-id needs the id of a frame")
+		}
+		target["frameId"] = frameID
+	}
 	payload := map[string]any{
-		"target":        map[string]any{"tabId": tabID},
+		"target":        target,
 		"method":        method,
 		"commandParams": commandParams,
 	}

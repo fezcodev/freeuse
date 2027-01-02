@@ -35,6 +35,14 @@ test('backgroundOnly enforces browser and desktop independently', () => {
     () => checkBackgroundOnly(browserOnly, 'tabs', 'run_action_plan', { script: 'open-tab https://example.com\ncdp Page.bringToFront {}' }),
     BadInput
   );
+  // Naming an iframe changes nothing
+  for (const method of ['Page.bringToFront', 'Target.activateTarget']) {
+    for (const [name, args] of [
+      ['cdp', { tab_id: 1, frame_id: 'f', method }],
+      ['call', { method: 'executeCdp', params: { target: { tabId: 1, frameId: 'f' }, method } }],
+      ['run_action_plan', { script: `cdp ${method} --tab-id 1 --frame-id f` }],
+    ]) assert.throws(() => checkBackgroundOnly(browserOnly, 'tabs', name, args), BadInput);
+  }
   // Ignores comments in action plan and allows normal CDP + desktop global clicks (e.g. Citrix VDI)
   assert.doesNotThrow(() =>
     checkBackgroundOnly(browserOnly, 'tabs', 'run_action_plan', { script: '# never Page.bringToFront\npage-info' })
@@ -102,6 +110,7 @@ test('MCP instructions adapt to backgroundOnly, autoFocusEmulation, and desktop 
     assert.match(ins, /timeout_ms up to 20000/);
     assert.match(ins, /animates the on-page cursor automatically/);
     assert.match(ins, /Only these four tools run side by side/);
+    assert.match(ins, /page_info with frames: true lists them.* Pass an id as frame_id to cdp/);
   } finally {
     await session.close();
   }
