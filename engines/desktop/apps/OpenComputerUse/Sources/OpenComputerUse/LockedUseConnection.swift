@@ -11,6 +11,7 @@ final class LockedUseConnection: @unchecked Sendable {
     private let clientSocket: Int32
     private let prepareDisplay: () -> LockedUseDisplayHold?
     private let connectForAcquisition: (Int32) throws -> LockedUseIPCClient
+    private let currentSession: () -> LockedUseSession
     private var broker: LockedUseIPCClient?
     private var lease: UUID?
     private var guardian: Process?
@@ -52,8 +53,10 @@ final class LockedUseConnection: @unchecked Sendable {
         connectForAcquisition: @escaping (Int32) throws -> LockedUseIPCClient = {
             try LockedUseIPCClient(endpoint: .agent,
                 brokerRequirement: LockedUseSigningIdentity.brokerRequirement(), clientSocket: $0)
-        }
+        },
+        currentSession: @escaping () -> LockedUseSession = { .current() }
     ) {
+        self.currentSession = currentSession
         self.prepareDisplay = prepareDisplay
         self.connectForAcquisition = connectForAcquisition
         self.clientSocket = dup(clientSocket)
@@ -62,7 +65,7 @@ final class LockedUseConnection: @unchecked Sendable {
     deinit { if clientSocket >= 0 { Darwin.close(clientSocket) } }
 
     func perform<T>(_ body: () throws -> T) throws -> T {
-        let session = LockedUseSession.current()
+        let session = currentSession()
         mutex.lock(); let idle = lease == nil; mutex.unlock()
         if idle {
             // Tells the service that the user has logged in. A broken service must not cost the user the
@@ -96,6 +99,7 @@ final class LockedUseConnection: @unchecked Sendable {
         return hold
     }
 
+    /// Returns without a lease if the user logs in before the turn begins.
     func acquire(session: LockedUseSession, recoveryProbe: Bool = false) throws {
         mutex.lock(); let existing = lease; let denied = stopped || clientDisconnected; mutex.unlock()
         if existing != nil || denied { try validateAction(); return }
@@ -110,6 +114,9 @@ final class LockedUseConnection: @unchecked Sendable {
         guard !cancelled else {
             throw ComputerUseError.stateUnavailable("Computer Use client disconnected during display preparation.")
         }
+        // The user may have logged in meanwhile. A turn that starts on an open screen can lock it again.
+        let session = currentSession()
+        if session.state == .unlocked { return }
         let connection: LockedUseIPCClient
         do { connection = try connectForAcquisition(clientSocket) }
         catch {

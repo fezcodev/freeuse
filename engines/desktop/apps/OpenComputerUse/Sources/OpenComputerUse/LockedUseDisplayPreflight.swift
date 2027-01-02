@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import IOKit
 import IOKit.pwr_mgt
 import OpenComputerUseKit
 import os
@@ -24,11 +25,37 @@ struct LockedUseDisplayPreflight {
     /// How long to wait for a woken display to become active before proceeding anyway.
     static let wakeTimeout: TimeInterval = 4
     static let pollInterval: TimeInterval = 0.25
+    /// A display's USB hub can drop its keyboard and mouse about 2 s after the display wakes, and bring
+    /// them back a second later. The guards end the turn on any change of the input devices, and agents
+    /// then wait for the user to log in. So that has to be over before the guards start.
+    static let settleMinimum: TimeInterval = 3
+    static let settleQuiet: TimeInterval = 1
+    static let settleTimeout: TimeInterval = 6
 
     var activeDisplayCount: () -> Int = {
         var count: UInt32 = 0
         guard CGGetActiveDisplayList(0, nil, &count) == .success else { return 0 }
         return Int(count)
+    }
+    /// Also counts one that still sleeps: a laptop's own display can wake first.
+    var externalDisplayConnected: () -> Bool = {
+        var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(UInt32(displays.count), &displays, &count) == .success else { return false }
+        return displays.prefix(Int(count)).contains { CGDisplayIsBuiltin($0) == 0 }
+    }
+    /// The HID devices that are present, read from the registry. Needs no permission and opens nothing.
+    var inputDevices: () -> Set<UInt64> = {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOHIDDevice"), &iterator) == KERN_SUCCESS else { return [] }
+        defer { IOObjectRelease(iterator) }
+        var found: Set<UInt64> = []
+        while case let device = IOIteratorNext(iterator), device != 0 {
+            var id: UInt64 = 0
+            if IORegistryEntryGetRegistryEntryID(device, &id) == KERN_SUCCESS { found.insert(id) }
+            IOObjectRelease(device)
+        }
+        return found
     }
     /// Replaces the external wake; injected so tests observe call order and retries.
     var declareUserActivity: (inout IOPMAssertionID) -> Void = { identifier in
@@ -57,11 +84,24 @@ struct LockedUseDisplayPreflight {
             sleep(Self.pollInterval)
             if activeDisplayCount() > 0 {
                 logger.notice("displayWakeSucceeded attempts=\(attempts, privacy: .public)")
+                if externalDisplayConnected() { settleInputDevices() }
                 return "woke"
             }
         }
         logger.warning("displayWakeTimedOut attempts=\(attempts, privacy: .public); proceeding, Guardian checks remain authoritative")
         return "wakeTimedOut"
+    }
+
+    private func settleInputDevices() {
+        let start = now()
+        var devices = inputDevices()
+        var lastChange = start
+        while now() - start < Self.settleTimeout {
+            if now() - start >= Self.settleMinimum, now() - lastChange >= Self.settleQuiet { return }
+            sleep(Self.pollInterval)
+            let current = inputDevices()
+            if current != devices { devices = current; lastChange = now() }
+        }
     }
 }
 
