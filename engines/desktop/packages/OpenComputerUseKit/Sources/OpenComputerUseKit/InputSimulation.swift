@@ -117,25 +117,41 @@ enum InputSimulation {
         )
     }
 
-    static func scrollTargeted(at point: CGPoint, direction: String, pages: Double, pid: pid_t) throws {
-        try requireUsableComputerUseSession()
-        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: wheel1(direction: direction, pages: pages), wheel2: wheel2(direction: direction, pages: pages), wheel3: 0) else {
-            throw ComputerUseError.message("Failed to create scroll event.")
+    /// One wheel event for each page, up to ten: Chromium moves at most one page for each event.
+    static func makeScrollEvents(at point: CGPoint, direction: String, pages: Double) throws -> [CGEvent] {
+        let count = min(10, max(1, Int(min(pages, 10).rounded(.up))))
+        let w1 = wheel1(direction: direction, pages: pages / Double(count))
+        let w2 = wheel2(direction: direction, pages: pages / Double(count))
+        return try (0..<count).map { _ in
+            guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: w1, wheel2: w2, wheel3: 0) else {
+                throw ComputerUseError.message("Failed to create scroll event.")
+            }
+            event.location = point
+            return event
         }
+    }
 
-        event.location = point
-        event.postToPid(pid)
+    static func scrollTargeted(at point: CGPoint, direction: String, pages: Double, window: (id: CGWindowID, point: CGPoint)?, pid: pid_t) throws {
+        try requireUsableComputerUseSession()
+        let events = try makeScrollEvents(at: point, direction: direction, pages: pages)
+        if let window {
+            for event in events {
+                try SkyLightSPI.shared.address(event, toWindow: window.id, at: window.point)
+            }
+        }
+        for (index, event) in events.enumerated() {
+            if index > 0 { Thread.sleep(forTimeInterval: 0.05) }
+            event.postToPid(pid)
+        }
         Thread.sleep(forTimeInterval: 0.1)
     }
 
     static func scrollGlobally(at point: CGPoint, direction: String, pages: Double) throws {
         try requireUsableComputerUseSession()
-        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: wheel1(direction: direction, pages: pages), wheel2: wheel2(direction: direction, pages: pages), wheel3: 0) else {
-            throw ComputerUseError.message("Failed to create scroll event.")
+        for (index, event) in try makeScrollEvents(at: point, direction: direction, pages: pages).enumerated() {
+            if index > 0 { Thread.sleep(forTimeInterval: 0.05) }
+            event.post(tap: .cghidEventTap)
         }
-
-        event.location = point
-        event.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.1)
     }
 

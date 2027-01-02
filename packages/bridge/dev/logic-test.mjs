@@ -103,6 +103,24 @@ function fakeEngines() {
     assert(denied.isError && !f.calls.slice(before).some((c) => c.name === name), `${name} checks the app even with explicit targeting`);
   }
   await s.close();
+
+  // The live switches: always-blocked apps, an app taken off the list, and pause.
+  const live = { revision: 1, allow: ["dev.fezco.CUBReceiver", "com.apple.Terminal"], appsOn: true, tabsOn: false, pausedUntil: 0, cursorOverride: cfg.ocuVisualCursor, displayOverride: cfg.ocuVirtualDisplay };
+  const p = new Session({ ...cfg, readPolicy: () => ({ ...live }) }, "windows", { start: async (kind) => ({ ...await f.start(kind), tools }) });
+  const reaches = async (name, app) => {
+    const before = f.calls.length;
+    const r = await p.callTool(name, { app, ...(name === "list_windows" ? {} : { window_id: 417 }) });
+    return !r.isError && f.calls.slice(before).some((c) => c.name === name);
+  };
+  for (const name of names) {
+    assert(await reaches(name, "dev.fezco.CUBReceiver") && !(await reaches(name, "com.apple.Terminal")), `${name} refuses an always-blocked app that is on the list`);
+    Object.assign(live, { revision: live.revision + 1, pausedUntil: -1 });
+    assert(!(await reaches(name, "dev.fezco.CUBReceiver")), `${name} stops while agents are paused`);
+    Object.assign(live, { revision: live.revision + 1, pausedUntil: 0, allow: [] });
+    assert(!(await reaches(name, "dev.fezco.CUBReceiver")), `${name} stops for an app taken off the list`);
+    Object.assign(live, { revision: live.revision + 1, allow: ["dev.fezco.CUBReceiver"] });
+  }
+  await p.close();
 }
 
 // 2. The allowlist: every open-computer-use call names an allowed app, by bundle ID or name.

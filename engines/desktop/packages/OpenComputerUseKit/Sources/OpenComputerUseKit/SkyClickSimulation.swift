@@ -100,10 +100,7 @@ enum SkyClickDispatcher {
         static let buttonNumber: UInt32 = 3
         static let subtype: UInt32 = 7
         static let targetPID: UInt32 = 40
-        static let windowNumber: UInt32 = 51
         static let clickGroupID: UInt32 = 58
-        static let windowUnderPointer: UInt32 = 91
-        static let handlingWindowUnderPointer: UInt32 = 92
     }
 
     static func click(
@@ -247,17 +244,13 @@ enum SkyClickDispatcher {
         clickGroupID: Int64,
         spi: SkyLightSPI
     ) throws {
-        let windowID = Int64(target.windowID)
         try spi.setIntegerField(event, field: EventField.gesturePhase, value: phase)
         try spi.setIntegerField(event, field: EventField.clickState, value: clickState)
         try spi.setIntegerField(event, field: EventField.buttonNumber, value: 0)
         try spi.setIntegerField(event, field: EventField.subtype, value: 3)
         try spi.setIntegerField(event, field: EventField.targetPID, value: Int64(target.pid))
-        try spi.setIntegerField(event, field: EventField.windowNumber, value: windowID)
         try spi.setIntegerField(event, field: EventField.clickGroupID, value: clickGroupID)
-        try spi.setIntegerField(event, field: EventField.windowUnderPointer, value: windowID)
-        try spi.setIntegerField(event, field: EventField.handlingWindowUnderPointer, value: windowID)
-        try spi.setWindowLocation(event, point: windowPoint)
+        try spi.address(event, toWindow: target.windowID, at: windowPoint)
     }
 
 }

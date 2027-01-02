@@ -284,6 +284,20 @@ final class SkyLightSPI: WindowOcclusionControlling, @unchecked Sendable {
         setIntegerFieldFunction(opaquePointer(for: event), field, value)
     }
 
+    var canAddressWindows: Bool {
+        setIntegerFieldFunction != nil && setWindowLocationFunction != nil
+    }
+
+    /// AppKit and Chromium drop a mouse or wheel event posted to a process
+    /// unless it names both the window and the point inside that window.
+    func address(_ event: CGEvent, toWindow windowID: CGWindowID, at windowPoint: CGPoint) throws {
+        // Window number, window under the pointer, window that handles the event.
+        for field: UInt32 in [51, 91, 92] {
+            try setIntegerField(event, field: field, value: Int64(windowID))
+        }
+        try setWindowLocation(event, point: windowPoint)
+    }
+
     func setWindowLocation(_ event: CGEvent, point: CGPoint) throws {
         guard let setWindowLocationFunction else {
             throw unavailableError()

@@ -154,6 +154,15 @@ func inputEventPoint(
     point
 }
 
+/// The middle of the part of an element that lies inside its window. Web
+/// containers are often taller than the window, and a wheel event at a point
+/// outside the window reaches nothing.
+func visibleScrollPoint(of frame: CGRect, windowSize: CGSize) -> CGPoint? {
+    let visible = frame.intersection(CGRect(origin: .zero, size: windowSize))
+    guard !visible.isEmpty else { return nil }
+    return CGPoint(x: visible.midX, y: visible.midY)
+}
+
 /// Anchor for a cursor target built from a window-local point.
 ///
 /// The click paths derive their point from the snapshot, so they carry the
@@ -574,7 +583,7 @@ func clickAttributeWasSet(_ result: AXError, attribute: String) throws -> Bool {
     switch result {
     case .success:
         return true
-    case .attributeUnsupported, .actionUnsupported, .illegalArgument, .noValue, .notImplemented, .invalidUIElement:
+    case _ where accessibilityWriteProvesNothingApplied(result):
         return false
     case .failure, .cannotComplete:
         throw ComputerUseError.message(clickMayHaveActedMessage(what: "setting \(attribute)", result: result))
@@ -737,7 +746,7 @@ public final class ComputerUseService {
             return .text("ok")
         }
 
-        return snapshotResult(for: try refreshSnapshot(for: query, recoveryPolicy: recoveryPolicy), style: .actionResult)
+        return snapshotResult(for: try refreshBoundSnapshot(for: query, recoveryPolicy: recoveryPolicy), style: .actionResult)
     }
 
     public func listApps() -> ToolCallResult {
@@ -748,21 +757,28 @@ public final class ComputerUseService {
         )
     }
 
+    /// The windows of an already-running app, without launching, activating or raising it.
+    public func listWindows(app query: String) throws -> [[String: Any]] {
+        try requireUsableComputerUseSession()
+        return try SnapshotBuilder.listWindows(for: AppDiscovery.resolveRunning(query))
+    }
+
     public func getAppState(
         app query: String,
         textLimit: SnapshotTextLimit = .defaults,
         treeLimits: AccessibilityTreeLimits = .defaults,
         windowPlacement: WindowPlacement = .keep,
-        observation: SnapshotObservationOptions = .defaults
+        observation: SnapshotObservationOptions = .defaults,
+        windowID: CGWindowID? = nil
     ) throws -> ToolCallResult {
         if windowPlacement == .agentDisplay { try VirtualDisplayConfig.current.requireEnabled() }
         try observation.validate()
         guard windowPlacement != .keep else {
-            return snapshotResult(for: try refreshSnapshot(for: query, textLimit: textLimit, treeLimits: treeLimits, observation: observation), style: .fullState)
+            return snapshotResult(for: try refreshSnapshot(for: query, textLimit: textLimit, treeLimits: treeLimits, observation: observation, windowID: windowID), style: .fullState)
         }
 
         // Explicit placements never activate or raise; they only move the frame.
-        let snapshot = try refreshSnapshot(for: query, textLimit: textLimit, treeLimits: treeLimits, recoveryPolicy: .readOnly, observation: observation)
+        let snapshot = try refreshSnapshot(for: query, textLimit: textLimit, treeLimits: treeLimits, recoveryPolicy: .readOnly, observation: observation, windowID: windowID)
         guard snapshot.mode != .fixture else {
             throw ComputerUseError.message("window_placement '\(windowPlacement.rawValue)' is not supported for fixture apps")
         }
@@ -789,7 +805,7 @@ public final class ComputerUseService {
             break
         }
 
-        return snapshotResult(for: try refreshSnapshot(for: query, textLimit: textLimit, treeLimits: treeLimits, recoveryPolicy: .readOnly, observation: observation), style: .fullState)
+        return snapshotResult(for: try refreshSnapshot(for: query, textLimit: textLimit, treeLimits: treeLimits, recoveryPolicy: .readOnly, observation: observation, windowID: windowID), style: .fullState)
     }
 
     public func click(
@@ -874,7 +890,7 @@ public final class ComputerUseService {
                         button: button,
                         clickCount: clickCount,
                         includeNearbyHitTesting: true,
-                        allowActivationFallback: true
+                        allowActivationFallback: !snapshot.windowBound
                     )) {
                         try performNonAXClickFallback(
                             at: targetPoint,
@@ -891,7 +907,7 @@ public final class ComputerUseService {
                         button: button,
                         clickCount: clickCount,
                         includeNearbyHitTesting: true,
-                        allowActivationFallback: true
+                        allowActivationFallback: !snapshot.windowBound
                     ) else {
                         throw ComputerUseError.message(
                             "click_method 'accessibility' could not click element_index=\(elementIndex)"
@@ -1016,7 +1032,14 @@ public final class ComputerUseService {
         return try actionResult(for: query)
     }
 
-    public func scroll(app query: String, direction: String, elementIndex: String, pages: Double) throws -> ToolCallResult {
+    public func scroll(
+        app query: String,
+        direction: String,
+        elementIndex: String? = nil,
+        x: Double? = nil,
+        y: Double? = nil,
+        pages: Double = 1
+    ) throws -> ToolCallResult {
         let normalized = direction.lowercased()
         guard ["up", "down", "left", "right"].contains(normalized) else {
             throw ComputerUseError.message("Invalid scroll direction: \(direction)")
@@ -1024,40 +1047,127 @@ public final class ComputerUseService {
         guard pages.isFinite, pages > 0 else {
             throw ComputerUseError.message("pages must be > 0")
         }
+        if (x == nil) != (y == nil) {
+            throw ComputerUseError.invalidArguments("scroll requires both x and y when scrolling by coordinates")
+        }
+        if elementIndex != nil && (x != nil || y != nil) {
+            throw ComputerUseError.invalidArguments("scroll accepts either element_index or x/y coordinates, not both")
+        }
 
-        let snapshot = try snapshotForAction(app: query, elementIndex: elementIndex)
-        let record = try lookupElement(snapshot: snapshot, index: elementIndex)
+        if let elementIndex {
+            let snapshot = try snapshotForAction(app: query, elementIndex: elementIndex)
+            let record = try lookupElement(snapshot: snapshot, index: elementIndex)
+
+            if snapshot.mode == .fixture {
+                guard let identifier = record.identifier else {
+                    throw ComputerUseError.invalidArguments("fixture scroll requires an identifier-backed element")
+                }
+                try FixtureBridge.post(FixtureCommand(kind: "scroll", identifier: identifier, direction: normalized, pages: pages))
+                Thread.sleep(forTimeInterval: 0.15)
+                return try actionResult(for: query)
+            }
+
+            let point = record.localFrame.flatMap { frame in
+                snapshot.windowBounds.flatMap { visibleScrollPoint(of: frame, windowSize: $0.size) }
+            }
+            let pageAction = record.rawActions.first { $0.caseInsensitiveCompare("AXScroll\(normalized.capitalized)ByPage") == .orderedSame }
+            // The system's own page action moves native scroll areas the wrong way, so it is only for
+            // windows that a wheel event cannot name.
+            if !canAddressWindow(of: snapshot), let pageAction, let element = record.element,
+               let repeatCount = integralScrollPageCount(pages) {
+                let movement = try observingScroll(near: point, target: record, snapshot: snapshot) {
+                    for _ in 0..<repeatCount {
+                        try requireUsableComputerUseSession()
+                        _ = AXUIElementPerformAction(element, pageAction as CFString)
+                        Thread.sleep(forTimeInterval: 0.05)
+                    }
+                }
+                return try scrollResult(movement, query: query, snapshot: snapshot)
+            }
+
+            guard record.localFrame != nil else {
+                throw ComputerUseError.stateUnavailable("element \(elementIndex) has no scrollable frame")
+            }
+            guard let point else {
+                throw ComputerUseError.stateUnavailable("element \(elementIndex) is outside the visible part of the window. Scroll its container, or omit element_index to scroll at the window center.")
+            }
+            let movement = try observingScroll(near: point, target: record, snapshot: snapshot) {
+                try performScrollEvent(
+                    at: try windowPointToGlobalPoint(snapshot: snapshot, point: point),
+                    direction: normalized,
+                    pages: pages,
+                    targetDescription: "element_index=\(elementIndex)",
+                    snapshot: snapshot
+                )
+            }
+            return try scrollResult(movement, query: query, snapshot: snapshot)
+        }
+
+        let snapshot = try currentSnapshot(for: query)
+        func scrollWindow(at point: CGPoint, targetDescription: String) throws -> ToolCallResult {
+            let bounds = snapshot.windowBounds
+            let local = bounds.map { CGPoint(x: point.x - $0.minX, y: point.y - $0.minY) }
+            let movement = try observingScroll(near: local, target: nil, snapshot: snapshot) {
+                try performScrollEvent(
+                    at: point,
+                    direction: normalized,
+                    pages: pages,
+                    targetDescription: targetDescription,
+                    snapshot: snapshot
+                )
+            }
+            return try scrollResult(movement, query: query, snapshot: snapshot)
+        }
+        if let x, let y {
+            guard snapshot.observation.includeScreenshot else {
+                throw ComputerUseError.stateUnavailable(SnapshotObservationOptions.screenshotOmittedNote + "; request a screenshot before screenshot-coordinate actions")
+            }
+            if snapshot.mode == .fixture {
+                try FixtureBridge.post(FixtureCommand(kind: "scroll", identifier: "fixture-scroll-view", x: x, y: y, direction: normalized, pages: pages))
+                Thread.sleep(forTimeInterval: 0.15)
+                return try actionResult(for: query)
+            }
+            return try scrollWindow(
+                at: try screenshotToGlobalPoint(snapshot: snapshot, x: x, y: y),
+                targetDescription: "coords=(\(Int(x)), \(Int(y)))"
+            )
+        }
 
         if snapshot.mode == .fixture {
-            guard let identifier = record.identifier else {
-                throw ComputerUseError.invalidArguments("fixture scroll requires an identifier-backed element")
-            }
-            try FixtureBridge.post(FixtureCommand(kind: "scroll", identifier: identifier, direction: normalized, pages: pages))
+            try FixtureBridge.post(FixtureCommand(kind: "scroll", identifier: "fixture-scroll-view", direction: normalized, pages: pages))
             Thread.sleep(forTimeInterval: 0.15)
             return try actionResult(for: query)
         }
-
-        if let repeatCount = integralScrollPageCount(pages),
-           let rawAction = record.rawActions.first(where: { $0.caseInsensitiveCompare("AXScroll\(normalized.capitalized)ByPage") == .orderedSame }),
-           let element = record.element {
-            for _ in 0..<repeatCount {
-                try requireUsableComputerUseSession()
-                _ = AXUIElementPerformAction(element, rawAction as CFString)
-                Thread.sleep(forTimeInterval: 0.05)
-            }
-        } else if let point = try globalPoint(for: record, snapshot: snapshot) {
-            try performScrollEvent(
-                at: point,
-                direction: normalized,
-                pages: pages,
-                targetDescription: "element_index=\(elementIndex)",
-                snapshot: snapshot
-            )
-        } else {
-            throw ComputerUseError.stateUnavailable("element \(elementIndex) has no scrollable frame")
+        guard let windowBounds = snapshot.windowBounds, windowBounds.width > 0, windowBounds.height > 0 else {
+            throw ComputerUseError.stateUnavailable("No window bounds available for window-center scroll; specify element_index or x/y coordinates")
         }
+        return try scrollWindow(at: CGPoint(x: windowBounds.midX, y: windowBounds.midY), targetDescription: "window_center")
+    }
 
-        return try actionResult(for: query)
+    private func observingScroll(near point: CGPoint?, target: ElementRecord?, snapshot: AppSnapshot, _ scroll: () throws -> Void) rethrows -> ScrollMovement {
+        let bounds = snapshot.windowBounds ?? .zero
+        let point = point ?? CGPoint(x: bounds.width / 2, y: bounds.height / 2)
+        let samples: [(element: AXUIElement, frame: CGRect)]
+        if snapshot.elements.count <= 1, let root = target?.element {
+            // A snapshot from `query` holds the target alone, and a scroll area does not move itself.
+            samples = SnapshotBuilder.scrollSamples(in: root, near: point, windowBounds: bounds)
+        } else {
+            let elements = snapshot.elements.values.compactMap { record in
+                record.isSyntheticText ? nil : record.element.flatMap { element in record.localFrame.map { (element: element, frame: $0) } }
+            }
+            samples = ScrollMovement.sampleIndexes(frames: elements.map(\.frame), around: point).map { elements[$0] }
+        }
+        return try ScrollMovement.observe(
+            positions: { samples.map { SnapshotBuilder.currentPosition(of: $0.element) } },
+            includesContent: ScrollMovement.includesContent(frames: samples.map(\.frame), at: point, in: target?.localFrame, windowSize: bounds.size),
+            scroll: scroll
+        )
+    }
+
+    private func scrollResult(_ movement: ScrollMovement, query: String, snapshot: AppSnapshot) throws -> ToolCallResult {
+        let result = try actionResult(for: query)
+        let pinned = snapshot.targetWindowID.map { WindowOcclusionKeepAlive.shared.isPinned(windowID: $0) } ?? true
+        return movement.note(windowMayBeStopped: !pinned).map { appendingResultNote($0, to: result) } ?? result
     }
 
     public func drag(app query: String, fromX: Double, fromY: Double, toX: Double, toY: Double) throws -> ToolCallResult {
@@ -1100,7 +1210,7 @@ public final class ComputerUseService {
             let target = try skyKeyTarget(for: snapshot)
             try InputSimulation.typeTextWithSkyLight(text, windowID: target.windowID, pid: target.pid)
             return snapshotResult(
-                for: try refreshSnapshot(for: query, recoveryPolicy: keyActionSnapshotRecoveryPolicy(for: keyMethod)),
+                for: try refreshBoundSnapshot(for: query, recoveryPolicy: keyActionSnapshotRecoveryPolicy(for: keyMethod)),
                 style: .actionResult
             )
         }
@@ -1109,6 +1219,12 @@ public final class ComputerUseService {
         // ⌘L) moves it, and text meant for the sheet went into the document under it.
         guard let focused = Self.focusedElement(pid: snapshot.app.pid) else {
             throw ComputerUseError.stateUnavailable("type_text could not read the app's current focused element. Focus a text entry area and try again.")
+        }
+        try requireBoundKeyboardFocus(snapshot)
+        if snapshot.windowBound {
+            guard let window = snapshot.windowElement, SnapshotBuilder.belongsToWindow(focused, window: window) else {
+                throw ComputerUseError.stateUnavailable("The focused element belongs to another window. Focus the observed window or use key_method 'sky_key'.")
+            }
         }
         if try typeTextUsingAccessibility(text, on: focused, pid: snapshot.app.pid) {
             pauseBeforeReadBack(0.1)
@@ -1148,11 +1264,12 @@ public final class ComputerUseService {
             try InputSimulation.pressKeyWithSkyLight(key, windowID: target.windowID, pid: target.pid)
             guard readBack else { return .text("ok") }
             return snapshotResult(
-                for: try refreshSnapshot(for: query, recoveryPolicy: keyActionSnapshotRecoveryPolicy(for: keyMethod)),
+                for: try refreshBoundSnapshot(for: query, recoveryPolicy: keyActionSnapshotRecoveryPolicy(for: keyMethod)),
                 style: .actionResult
             )
         }
 
+        try requireBoundKeyboardFocus(snapshot)
         try InputSimulation.pressKey(key, pid: snapshot.app.pid)
         return readBack ? try actionResult(for: query) : .text("ok")
     }
@@ -1166,6 +1283,14 @@ public final class ComputerUseService {
               running.launchDate == app.runningApplication.launchDate
         else {
             throw ComputerUseError.stateUnavailable("\(app.name) quit or restarted, so the key was not sent. Run get_app_state again.")
+        }
+    }
+
+    private func requireBoundKeyboardFocus(_ snapshot: AppSnapshot) throws {
+        guard snapshot.windowBound else { return }
+        guard let target = snapshot.targetWindowID,
+              SnapshotBuilder.focusedWindowID(pid: snapshot.app.pid) == target else {
+            throw ComputerUseError.stateUnavailable("The observed window does not hold keyboard focus. Focus it or use key_method 'sky_key'.")
         }
     }
 
@@ -1422,6 +1547,16 @@ public final class ComputerUseService {
                     throw error
                 }
             }
+            let latest = snapshotsByApp[String(snapshot.app.pid)]
+            if snapshot.windowBound || latest?.windowBound == true {
+                guard let id = snapshot.targetWindowID, latest?.targetWindowID == id,
+                      latest?.windowBound == snapshot.windowBound,
+                      !snapshot.app.runningApplication.isTerminated,
+                      let window = snapshot.windowElement,
+                      SnapshotBuilder.isCurrentWindow(id, expected: window, app: snapshot.app) else {
+                    throw ComputerUseError.stateUnavailable("The observed window changed or closed. Run get_app_state again.")
+                }
+            }
             return snapshot
         }
 
@@ -1437,19 +1572,36 @@ public final class ComputerUseService {
         textLimit: SnapshotTextLimit = .defaults,
         treeLimits: AccessibilityTreeLimits = .defaults,
         recoveryPolicy: SnapshotRecoveryPolicy = .allowActivation,
-        observation: SnapshotObservationOptions = .defaults
+        observation: SnapshotObservationOptions = .defaults,
+        windowID: CGWindowID? = nil
     ) throws -> AppSnapshot {
-        let app = try AppDiscovery.resolve(query)
+        let app = try windowID == nil ? AppDiscovery.resolve(query) : AppDiscovery.resolveRunning(query)
         let snapshot = try SnapshotBuilder.build(
             for: app,
             textLimit: textLimit,
             treeLimits: treeLimits,
             recoveryPolicy: recoveryPolicy,
-            observation: observation
+            observation: observation,
+            windowID: windowID
         )
 
         rememberSnapshot(snapshot, for: query)
         return snapshot
+    }
+
+    /// A follow-up read: the window get_app_state bound with window_id, or the app's key window
+    /// when none is bound or the bound one has closed (an action can close it). A bound window that
+    /// is still there but cannot be read is an error, not the key window's state in its place.
+    private func refreshBoundSnapshot(for query: String, recoveryPolicy: SnapshotRecoveryPolicy) throws -> AppSnapshot {
+        if let snapshot = snapshotsByApp[query.lowercased()],
+           snapshot.windowBound, let windowID = snapshot.targetWindowID {
+            do {
+                return try refreshSnapshot(for: query, recoveryPolicy: recoveryPolicy, windowID: windowID)
+            } catch where SnapshotBuilder.windowInfo(windowID) == nil {
+                // The bound window closed; read the key window below.
+            }
+        }
+        return try refreshSnapshot(for: query, recoveryPolicy: recoveryPolicy)
     }
 
     func rememberSnapshot(_ snapshot: AppSnapshot, for query: String) {
@@ -1934,6 +2086,11 @@ public final class ComputerUseService {
             return nil
         }
 
+        if snapshot.windowBound {
+            guard let window = snapshot.windowElement, SnapshotBuilder.belongsToWindow(hitElement, window: window) else {
+                return nil
+            }
+        }
         let rawActions = copyActions(for: hitElement) ?? []
         return ElementRecord(
             index: -1,
@@ -2605,6 +2762,10 @@ public final class ComputerUseService {
         return max(Int(rounded), 1)
     }
 
+    private func canAddressWindow(of snapshot: AppSnapshot) -> Bool {
+        snapshot.targetWindowID != nil && snapshot.windowBounds != nil && SkyLightSPI.shared.canAddressWindows
+    }
+
     private func performScrollEvent(
         at point: CGPoint,
         direction: String,
@@ -2612,6 +2773,13 @@ public final class ComputerUseService {
         targetDescription: String,
         snapshot: AppSnapshot
     ) throws {
+        var window: (id: CGWindowID, point: CGPoint)?
+        if canAddressWindow(of: snapshot), let windowID = snapshot.targetWindowID, let bounds = snapshot.windowBounds {
+            window = (windowID, CGPoint(x: point.x - bounds.minX, y: point.y - bounds.minY))
+        }
+        guard !snapshot.windowBound || window != nil else {
+            throw ComputerUseError.stateUnavailable("Window-scoped scroll requires an accessibility scroll action on the observed window.")
+        }
         let eventPoint = inputEventPoint(fromScreenStatePoint: point)
 
         if globalPointerFallbacksEnabled(environment: ProcessInfo.processInfo.environment) {
@@ -2625,7 +2793,7 @@ public final class ComputerUseService {
             return
         }
 
-        try InputSimulation.scrollTargeted(at: eventPoint, direction: direction, pages: pages, pid: snapshot.app.pid)
+        try InputSimulation.scrollTargeted(at: eventPoint, direction: direction, pages: pages, window: window, pid: snapshot.app.pid)
     }
 
     private func performDragEvent(
@@ -2634,6 +2802,9 @@ public final class ComputerUseService {
         targetDescription: String,
         snapshot: AppSnapshot
     ) throws -> DragDeliveryPath {
+        guard !snapshot.windowBound else {
+            throw ComputerUseError.stateUnavailable("Drag cannot be addressed to a specific window. Refresh app state without window_id to use drag.")
+        }
         let eventStart = inputEventPoint(fromScreenStatePoint: start)
         let eventEnd = inputEventPoint(fromScreenStatePoint: end)
         let path = dragDeliveryPath(environment: ProcessInfo.processInfo.environment)
@@ -2661,6 +2832,9 @@ public final class ComputerUseService {
         targetDescription: String,
         snapshot: AppSnapshot
     ) throws {
+        guard !snapshot.windowBound else {
+            throw ComputerUseError.stateUnavailable("Accessibility could not click the observed window. Use click_method 'sky_click' for a window-scoped left click.")
+        }
         let eventPoint = inputEventPoint(fromScreenStatePoint: point)
 
         if globalPointerFallbacksEnabled(environment: ProcessInfo.processInfo.environment) {
@@ -2700,6 +2874,9 @@ public final class ComputerUseService {
         targetDescription: String,
         snapshot: AppSnapshot
     ) throws {
+        if snapshot.windowBound, method != .skyClick {
+            throw ComputerUseError.stateUnavailable("Use click_method 'sky_click' for a mouse event addressed to a specific window.")
+        }
         let eventPoint = inputEventPoint(fromScreenStatePoint: point)
 
         switch method {

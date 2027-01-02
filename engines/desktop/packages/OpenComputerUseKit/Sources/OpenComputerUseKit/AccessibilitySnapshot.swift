@@ -150,6 +150,10 @@ public struct AppSnapshot {
     let elements: [Int: ElementRecord]
     var screenshotNote: String? = nil
     var observation: SnapshotObservationOptions = .defaults
+    /// Explains when the window frame is outside every active display. Nil when
+    /// the window is visible, or when the display list is unavailable.
+    var displayNote: String? = nil
+    var windowBound = false
 
     public var renderedText: String {
         renderedText(style: .fullState)
@@ -162,6 +166,11 @@ public struct AppSnapshot {
 
         lines.append("App=\(appReference) (pid \(app.pid))")
         lines.append("Window: \(quoted(displayTitle)), App: \(app.name).")
+        if let displayNote {
+            lines.append("")
+            lines.append(displayNote)
+            lines.append("")
+        }
         lines.append(contentsOf: treeLines)
         if !observation.includeAX {
             lines.append(SnapshotObservationOptions.accessibilityOmittedNote)
@@ -190,7 +199,8 @@ enum SnapshotBuilder {
         textLimit: SnapshotTextLimit = .defaults,
         treeLimits: AccessibilityTreeLimits = .defaults,
         recoveryPolicy: SnapshotRecoveryPolicy = .allowActivation,
-        observation: SnapshotObservationOptions = .defaults
+        observation: SnapshotObservationOptions = .defaults,
+        windowID: CGWindowID? = nil
     ) throws -> AppSnapshot {
         try observation.validate()
         if app.name == FixtureBridge.appName, let fixtureState = try FixtureBridge.readState() {
@@ -209,7 +219,14 @@ enum SnapshotBuilder {
             || appHasLazyWebAccessibility(bundleURL: app.runningApplication.bundleURL))
         let systemWide = AXUIElementCreateSystemWide()
         var focusedApplication = copyElement(systemWide, attribute: kAXFocusedApplicationAttribute)
-        var focusedWindow = preferredFocusedWindow(appElement: appElement, appPID: app.pid, focusedApplication: focusedApplication, systemWide: systemWide)
+        // A window asked for by id is read as it is: never swapped for another, activated or raised.
+        let recoveryPolicy = windowID == nil ? recoveryPolicy : .readOnly
+        var focusedWindow: AXUIElement?
+        if let windowID {
+            focusedWindow = try namedWindow(windowID, app: app, appElement: appElement)
+        } else {
+            focusedWindow = preferredFocusedWindow(appElement: appElement, appPID: app.pid, focusedApplication: focusedApplication, systemWide: systemWide)
+        }
         if focusedWindow == nil,
            recoveryPolicy == .allowActivation,
            recoverVisibleWindow(for: app, appElement: appElement, preferredWindow: nil) {
@@ -228,10 +245,10 @@ enum SnapshotBuilder {
         // the tree, the capture and every element frame refer to the same window;
         // the title/area heuristics remain the fallback.
         var windowCapture = TimingLog.measure("snapshot.window_capture") {
-            WindowCapture.resolve(for: app.pid, exactWindowID: SkyLightSPI.shared.windowID(for: rootWindow), capture: observation.includeScreenshot)
-                ?? WindowCapture.resolve(for: app.pid, titleHint: windowTitle, capture: observation.includeScreenshot)
+            WindowCapture.resolve(for: app.pid, exactWindowID: windowID ?? SkyLightSPI.shared.windowID(for: rootWindow), capture: observation.includeScreenshot)
+                ?? (windowID != nil ? nil : WindowCapture.resolve(for: app.pid, titleHint: windowTitle, capture: observation.includeScreenshot))
         }
-        if windowCapture == nil,
+        if windowID == nil, windowCapture == nil,
            recoveryPolicy == .allowActivation,
            recoverVisibleWindow(for: app, appElement: appElement, preferredWindow: rootWindow) {
             focusedApplication = copyElement(systemWide, attribute: kAXFocusedApplicationAttribute)
@@ -247,6 +264,12 @@ enum SnapshotBuilder {
             throw ComputerUseError.stateUnavailable(computerUseNoWindowFoundMessage)
         }
 
+        let displayNote = windowDisplayNote(
+            windowBounds: windowCapture.bounds,
+            activeDisplayBounds: WindowCaptureGeometry.activeDisplayBounds(),
+            virtualDisplayEnabled: VirtualDisplayConfig.current.enabled
+        )
+
         return buildAccessibilitySnapshot(
             app: app,
             appElement: appElement,
@@ -258,7 +281,9 @@ enum SnapshotBuilder {
             textLimit: textLimit,
             treeLimits: treeLimits,
             lazyWebAccessibility: lazyWebAccessibility,
-            observation: observation
+            observation: observation,
+            displayNote: displayNote,
+            windowBound: windowID != nil
         )
     }
 
@@ -273,7 +298,9 @@ enum SnapshotBuilder {
         textLimit: SnapshotTextLimit,
         treeLimits: AccessibilityTreeLimits,
         lazyWebAccessibility: Bool,
-        observation: SnapshotObservationOptions
+        observation: SnapshotObservationOptions,
+        displayNote: String?,
+        windowBound: Bool
     ) -> AppSnapshot {
         let windowBounds = windowCapture.bounds
         let screenshot = observation.includeScreenshot ? windowCapture.screenshotResult()
@@ -285,9 +312,14 @@ enum SnapshotBuilder {
                                screenshotData: screenshotData, mode: .accessibility, treeLines: [],
                                focusedSummary: nil, focusedElement: nil, selectedText: nil,
                                windowElement: rootElement, elements: [:], screenshotNote: screenshot.note,
-                               observation: observation)
+                               observation: observation, displayNote: displayNote, windowBound: windowBound)
         }
-        let focusedElement = preferredFocusedElement(appElement: appElement, appPID: app.pid, focusedApplication: focusedApplication, systemWide: systemWide)
+        var focusedElement = preferredFocusedElement(appElement: appElement, appPID: app.pid, focusedApplication: focusedApplication, systemWide: systemWide)
+        // A window read by id need not be the key window; focus held in another window is not its
+        // focus, so type_text cannot write into that other window.
+        if windowBound, let element = focusedElement, !belongsToWindow(element, window: rootElement) {
+            focusedElement = nil
+        }
         let selectedText = focusedElement.flatMap { copySelectedText($0, textLimit: textLimit) }
         let context = RenderContext(
             windowBounds: windowBounds,
@@ -354,7 +386,9 @@ enum SnapshotBuilder {
             windowElement: rootElement,
             elements: renderer.records,
             screenshotNote: screenshot.note,
-            observation: observation
+            observation: observation,
+            displayNote: displayNote,
+            windowBound: windowBound
         )
     }
 
@@ -2471,10 +2505,8 @@ extension SnapshotBuilder {
         let focusedApplication = copyElement(systemWide, attribute: kAXFocusedApplicationAttribute)
 
         let rootWindow: AXUIElement
-        if let windowID, let named = windowElement(for: windowID, appElement: appElement) {
-            rootWindow = named
-        } else if let windowID {
-            throw ComputerUseError.stateUnavailable("window_id \(windowID) is not a current window of \(app.bundleIdentifier ?? app.name).")
+        if let windowID {
+            rootWindow = try namedWindow(windowID, app: app, appElement: appElement)
         } else if let focused = preferredFocusedWindow(appElement: appElement, appPID: app.pid, focusedApplication: focusedApplication, systemWide: systemWide) {
             rootWindow = focused
         } else {
@@ -2482,7 +2514,7 @@ extension SnapshotBuilder {
         }
 
         AXUIElementSetMessagingTimeout(rootWindow, 0.1)
-        guard let axWindowID = SkyLightSPI.shared.windowID(for: rootWindow),
+        guard let axWindowID = windowID ?? SkyLightSPI.shared.windowID(for: rootWindow),
               let meta = WindowCapture.resolve(for: app.pid, exactWindowID: axWindowID, capture: false) else {
             throw ComputerUseError.stateUnavailable("query could not bind this AX window to its current window geometry")
         }
@@ -2497,6 +2529,71 @@ extension SnapshotBuilder {
             windowBounds: meta.bounds,
             focusedElement: focusedElement
         )
+    }
+
+    static func currentPosition(of element: AXUIElement) -> CGPoint? {
+        guard let value = attributeValue(of: element, attribute: kAXPositionAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        return AXValueGetValue(value as! AXValue, .cgPoint, &point) ? point : nil
+    }
+
+    /// A scroll target and what lies in it around a point in window coordinates, the deepest first. Only
+    /// elements near the point count: Chromium reports rows outside the view as standing still at its edge.
+    /// Empty when a list is too long to find the row at the point.
+    static func scrollSamples(in root: AXUIElement, near point: CGPoint, windowBounds: CGRect) -> [(element: AXUIElement, frame: CGRect)] {
+        let most = 200
+        var node = root, found = [(element: root, frame: resolveLocalFrame(of: root, windowBounds: windowBounds) ?? .null)]
+        for _ in 0..<24 {
+            let children = copyArray(node, attribute: kAXChildrenAttribute) ?? []
+            let frames = children.prefix(most).map { resolveLocalFrame(of: $0, windowBounds: windowBounds) ?? .null }
+            guard let next = frames.firstIndex(where: { $0.contains(point) }) else {
+                if children.count > most { return [] }
+                let near = frames.indices.filter { !frames[$0].isEmpty }.sorted {
+                    hypot(frames[$0].midX - point.x, frames[$0].midY - point.y) < hypot(frames[$1].midX - point.x, frames[$1].midY - point.y)
+                }
+                found = near.prefix(3).map { (children[$0], frames[$0]) } + found
+                break
+            }
+            node = children[next]
+            found.insert((node, frames[next]), at: 0)
+        }
+        return Array(found.prefix(ScrollMovement.sampleLimit))
+    }
+
+    static func focusedWindowID(pid: pid_t) -> CGWindowID? {
+        let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, 0.1)
+        return copyElement(appElement, attribute: kAXFocusedWindowAttribute).flatMap {
+            SkyLightSPI.shared.windowID(for: $0)
+        }
+    }
+
+    /// The app's windows as accessibility lists them on this Space, read-only: the window_id that
+    /// get_app_state and query take, title, subrole, whether it is the app's focused window,
+    /// whether it is minimized, and its frame in screen points.
+    static func listWindows(for app: RunningAppDescriptor) throws -> [[String: Any]] {
+        guard PermissionDiagnostics.current().accessibilityTrusted else {
+            throw ComputerUseError.permissionDenied("Accessibility permission is required. Run `open-computer-use doctor` and grant access to Open Computer Use.")
+        }
+
+        let appElement = AXUIElementCreateApplication(app.pid)
+        AXUIElementSetMessagingTimeout(appElement, 0.1)
+        let focusedID = copyElement(appElement, attribute: kAXFocusedWindowAttribute).flatMap { SkyLightSPI.shared.windowID(for: $0) }
+        return (copyArray(appElement, attribute: kAXWindowsAttribute) ?? []).compactMap { window in
+            guard let id = SkyLightSPI.shared.windowID(for: window) else { return nil }
+            var entry: [String: Any] = [
+                "window_id": Int(id),
+                "title": stringValue(of: window, attribute: kAXTitleAttribute) ?? "",
+                "subrole": stringValue(of: window, attribute: kAXSubroleAttribute) ?? "",
+                "focused": id == focusedID,
+                "minimized": boolValue(of: window, attribute: kAXMinimizedAttribute) == true,
+            ]
+            if let frame = axFrame(position: attributeValue(of: window, attribute: kAXPositionAttribute),
+                                   size: attributeValue(of: window, attribute: kAXSizeAttribute)) {
+                entry["bounds"] = ["x": frame.origin.x, "y": frame.origin.y, "w": frame.width, "h": frame.height]
+            }
+            return entry
+        }
     }
 
     /// Current window bounds and element frame for a queried control, so an action
@@ -2526,7 +2623,7 @@ extension SnapshotBuilder {
         return (freshContext, fresh)
     }
 
-    private static func belongsToWindow(_ element: AXUIElement, window: AXUIElement) -> Bool {
+    static func belongsToWindow(_ element: AXUIElement, window: AXUIElement) -> Bool {
         if CFEqual(element, window) { return true }
         // AppKit sheet controls can report the enclosing document as AXWindow.
         // A different AXWindow is not decisive: verify the bounded parent chain.
@@ -2541,6 +2638,59 @@ extension SnapshotBuilder {
             current = parent
         }
         return false
+    }
+
+    /// The AX window of the window a caller named by window_id, exactly: by its window number, else the one AX
+    /// window of the app with its frame (within 2 pt) and, when the window server gives one, its title. Never the
+    /// focused or main window in its place: a gone window, another app's window, or one with no AX window that
+    /// is it are errors.
+    static func namedWindow(_ windowID: CGWindowID, app: RunningAppDescriptor, appElement: AXUIElement) throws -> AXUIElement {
+        if let window = windowElement(for: windowID, appElement: appElement) { return window }
+        let name = app.bundleIdentifier ?? app.name
+        guard let info = windowInfo(windowID) else {
+            throw ComputerUseError.stateUnavailable("window_id \(windowID) is gone. Call list_windows for \(name)'s current windows.")
+        }
+        guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == app.pid else {
+            throw ComputerUseError.invalidArguments("window_id \(windowID) is not a window of \(name)")
+        }
+        let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
+        let title = (info[kCGWindowName as String] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let windows = copyArray(appElement, attribute: kAXWindowsAttribute) ?? []
+        let candidates = windows.map { window in
+            (frame: axFrame(position: attributeValue(of: window, attribute: kAXPositionAttribute),
+                            size: attributeValue(of: window, attribute: kAXSizeAttribute)),
+             title: stringValue(of: window, attribute: kAXTitleAttribute))
+        }
+        guard let bounds, let index = uniqueWindowMatch(bounds: bounds, title: title, candidates: candidates) else {
+            throw ComputerUseError.stateUnavailable("window_id \(windowID) of \(name) has no accessibility window that is it.")
+        }
+        return windows[index]
+    }
+
+    /// The index of the one candidate whose frame is within 2 pt of `bounds` and, when `title` is given, has
+    /// that title; nil when none or several do.
+    static func uniqueWindowMatch(bounds: CGRect, title: String?, candidates: [(frame: CGRect?, title: String?)]) -> Int? {
+        let matches = candidates.indices.filter { index in
+            guard let frame = candidates[index].frame,
+                  abs(frame.minX - bounds.minX) <= 2, abs(frame.minY - bounds.minY) <= 2,
+                  abs(frame.width - bounds.width) <= 2, abs(frame.height - bounds.height) <= 2 else { return false }
+            return title == nil || candidates[index].title == title
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    /// The window server's description of one window, nil once it is gone.
+    static func isCurrentWindow(_ id: CGWindowID, expected: AXUIElement, app: RunningAppDescriptor) -> Bool {
+        guard let info = windowInfo(id),
+              (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == app.pid else { return false }
+        let appElement = AXUIElementCreateApplication(app.pid)
+        AXUIElementSetMessagingTimeout(appElement, 0.1)
+        guard let current = try? namedWindow(id, app: app, appElement: appElement) else { return false }
+        return CFEqual(current, expected)
+    }
+
+    static func windowInfo(_ windowID: CGWindowID) -> [String: Any]? {
+        (CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]])?.first
     }
 
     private static func windowElement(for windowID: CGWindowID, appElement: AXUIElement) -> AXUIElement? {
