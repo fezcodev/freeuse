@@ -339,9 +339,14 @@ func mcpTools() []mcpTool {
 		{
 			Name:        "page_info",
 			Title:       "Read Page Info",
-			Description: "Read title, URL, readyState, and body text from a managed tab.",
+			Description: "Read title, URL, readyState, and body text from a managed tab. The text leaves out iframes.",
 			InputSchema: objectSchema(map[string]any{
 				"tab_id": integerSchema("Optional Chrome tab id. Defaults to the current tab."),
+				"frames": map[string]any{
+					"type":        "boolean",
+					"description": "Also list the iframes of other sites in the tab, as frames: [{id, url}]. cdp reaches one of them with frame_id.",
+					"default":     false,
+				},
 			}, nil),
 		},
 		{
@@ -349,8 +354,9 @@ func mcpTools() []mcpTool {
 			Title:       "Run CDP Command",
 			Description: "Run a Chrome DevTools Protocol command against a managed tab.",
 			InputSchema: objectSchema(map[string]any{
-				"tab_id": integerSchema("Optional Chrome tab id. Defaults to the current tab."),
-				"method": stringSchema("Chrome DevTools Protocol method, for example Runtime.evaluate."),
+				"tab_id":   integerSchema("Optional Chrome tab id. Defaults to the current tab."),
+				"frame_id": stringSchema("Optional id of an iframe of another site, from page_info with frames: true. The command then goes to that frame: scripts run inside it, and mouse coordinates count from its own top left corner. The id ends when the frame loads again."),
+				"method":   stringSchema("Chrome DevTools Protocol method, for example Runtime.evaluate."),
 				"params": map[string]any{
 					"type":        "object",
 					"description": "Chrome DevTools Protocol command parameters.",
@@ -672,6 +678,9 @@ func (server *mcpServer) runPageInfoTool(arguments map[string]any) (any, error) 
 	} else if ok {
 		args = append(args, "--tab-id", strconv.Itoa(tabID))
 	}
+	if arguments["frames"] == true {
+		args = append(args, "--frames")
+	}
 	response, _, err := server.runner.runPageInfoAction(args)
 	return response, err
 }
@@ -694,6 +703,14 @@ func (server *mcpServer) runCDPTool(arguments map[string]any) (any, error) {
 		return nil, err
 	} else if ok {
 		args = append([]string{"--tab-id", strconv.Itoa(tabID)}, args...)
+	}
+	if raw, ok := arguments["frame_id"]; ok && raw != nil {
+		// Without a usable id the command would reach the page instead.
+		frameID := optionalStringArg(arguments, "frame_id")
+		if frameID == "" {
+			return nil, errors.New("frame_id is not the id of an iframe, so nothing was sent. An iframe that did not answer has an empty id. Call page_info with frames: true again")
+		}
+		args = append([]string{"--frame-id=" + frameID}, args...)
 	}
 	if timeoutMs, ok, err := optionalIntArg(arguments, "timeout_ms"); err != nil {
 		return nil, err

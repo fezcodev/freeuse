@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -486,5 +487,48 @@ func TestMCPLostBrowserFailsEveryParallelCall(t *testing.T) {
 		if !strings.Contains(text, "the connection to the browser broke") {
 			t.Fatalf("expected call %s to report the lost browser, got %q", id, text)
 		}
+	}
+}
+
+func TestMCPCommandsForAFrame(t *testing.T) {
+	var targets []any
+	frames := []any{map[string]any{"id": "f1", "url": "https://pay.example/"}}
+	results, sent := callMCP(t, time.Second, func(method string, _ int, params map[string]any) any {
+		switch method {
+		case "getFrames":
+			return frames
+		case "Runtime.evaluate":
+			targets = append(targets, params["target"])
+			return map[string]any{"result": map[string]any{"value": map[string]any{"text": "page"}}}
+		}
+		return map[string]any{}
+	},
+		mcpCall("plain", "page_info", `{"tab_id":1}`, false),
+		mcpCall("list", "page_info", `{"tab_id":1,"frames":true}`, false),
+		mcpCall("frame", "cdp", `{"tab_id":1,"frame_id":"f1","method":"Runtime.evaluate"}`, false),
+		mcpCall("plan", "run_action_plan", `{"script":"page-info --frames --tab-id 1\ncdp Runtime.evaluate --tab-id 1 --frame-id f1"}`, false),
+		mcpCall("empty", "cdp", `{"tab_id":1,"frame_id":"","method":"Runtime.evaluate"}`, false),
+		mcpCall("number", "cdp", `{"tab_id":1,"frame_id":7,"method":"Runtime.evaluate"}`, false),
+		mcpCall("missing", "run_action_plan", `{"script":"cdp Runtime.evaluate --tab-id 1 --frame-id"}`, false),
+	)
+	if text := contentTexts(results["plain"])[0]; strings.Contains(text, "frames") {
+		t.Fatalf("expected no frames without asking, got %s", text)
+	}
+	for _, id := range []string{"list", "plan"} {
+		if text := contentTexts(results[id])[0]; !strings.Contains(text, `"value":{"frames":[{"id":"f1","url":"https://pay.example/"}],"text":"page"}`) {
+			t.Fatalf("%s: expected the frames beside the text, got %s", id, text)
+		}
+	}
+	for _, id := range []string{"empty", "number", "missing"} {
+		if results[id]["isError"] != true {
+			t.Fatalf("%s: a frame id that is no id must fail, got %#v", id, results[id])
+		}
+	}
+	if text := contentTexts(results["empty"])[0]; !strings.Contains(text, "nothing was sent") || !strings.Contains(text, "Call page_info with frames: true again") {
+		t.Fatalf("expected to hear what to do, got %s", text)
+	}
+	page, frame := map[string]any{"tabId": 1.0}, map[string]any{"tabId": 1.0, "frameId": "f1"}
+	if want := []any{page, page, frame, page, frame}; !reflect.DeepEqual(targets, want) {
+		t.Fatalf("expected the commands at %v, got %v (%v)", want, targets, sent)
 	}
 }

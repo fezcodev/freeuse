@@ -46,7 +46,7 @@ func cdpMethodOf(method string, params map[string]any) string {
 // unansweredAdvice is for a call that was sent, and whose outcome nobody knows.
 func unansweredAdvice(method string, params map[string]any) string {
 	switch method {
-	case "ping", "getInfo", "getTabs", "getUserTabs", "getUserHistory", "attach", "waitForFileChooser":
+	case "ping", "getInfo", "getTabs", "getUserTabs", "getUserHistory", "attach", "getFrames", "waitForFileChooser":
 		return ""
 	}
 	if cdpMethodOf(method, params) == "Page.navigate" {

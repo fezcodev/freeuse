@@ -28,6 +28,13 @@ const FRAME_BOUND_CDP_METHODS = new Set([
   "Input.synthesizeScrollGesture",
   "Page.captureScreenshot"
 ]);
+// Frames of extensions and of the browser itself stay out of reach.
+const WEB_FRAME_URL = /^(https?|about|blob|data):/;
+const IFRAME_LOOK_TIMEOUT_MS = 2_000;
+const MAX_IFRAME_URL_LENGTH = 200;
+const PAGE_DRAW_TIMEOUT_MS = 500;
+// These act on the whole tab, or on targets beyond it, also when they are sent to one of its frames.
+const TAB_ONLY_CDP_METHODS = /^(Target\.|Emulation\.setFocusEmulationEnabled$|Page\.(start|stop)Screencast$)/i;
 const MAX_USER_TABS = 1000;
 const DEFAULT_SESSION_GROUP_TITLE = "Task - FreeUse";
 const DELIVERABLE_GROUP_TITLE = "✅ FreeUse";
@@ -339,6 +346,8 @@ class BrowserBackend {
     this.focusReady = this.loadFocus();
     this.frameHoldsByTabId = new Map();
     this.clientScreencastTabIds = new Set();
+    this.iframesByTabId = new Map(); // tab -> id of a loaded document in an iframe -> debugger session
+    this.drawnTabIds = new Set(); // tabs where nothing but mouse input came since the page last drew
     this.downloadFilenamesById = new Map();
     this.downloadUrlsById = new Map();
     this.downloadsById = new Map();
@@ -668,10 +677,103 @@ class BrowserBackend {
     await this.detachTab(tabId);
   }
 
+  // Brave runs iframes of other sites apart from the page, each with a debugger session of its own.
+  // Nothing attaches to them until an agent asks for this list.
+  async getFrames(params) {
+    await this.requireSessionTab(params, "getFrames");
+    const tabId = requireTabId(params, "getFrames");
+    if (!this.attachedTabs.has(tabId)) {
+      throw new Error("Debugger unattached");
+    }
+    const sessions = new Map();
+    this.iframesByTabId.set(tabId, sessions);
+    return await withTimeout(DEFAULT_CDP_TIMEOUT_MS, async () => {
+      // The browser names only frames that are new to it, so it has to let go of all of them first.
+      await setAutoAttach({ tabId }, false);
+      return await this.findFrames({ tabId }, sessions);
+    });
+  }
+
+  async findFrames(parent, sessions) {
+    const found = [];
+    const listen = (source, method, event) => {
+      if (
+        method === "Target.attachedToTarget" &&
+        source.tabId === parent.tabId &&
+        source.sessionId === parent.sessionId &&
+        event.targetInfo.type === "iframe"
+      ) {
+        found.push(event);
+      }
+    };
+    chrome.debugger.onEvent.addListener(listen);
+    try {
+      // The browser names the frames before it answers.
+      await setAutoAttach(parent, true);
+    } finally {
+      chrome.debugger.onEvent.removeListener(listen);
+    }
+    const lists = await Promise.all(
+      found.map(async ({ sessionId, targetInfo }) => {
+        const target = { tabId: parent.tabId, sessionId };
+        try {
+          const { url, loaderId } = await withTimeout(IFRAME_LOOK_TIMEOUT_MS, () => readFrame(target));
+          if (!WEB_FRAME_URL.test(url)) {
+            return [];
+          }
+          sessions.set(loaderId, sessionId);
+          return [{ id: loaderId, url: shortUrl(url) }, ...(await this.findFrames(target, sessions))];
+        } catch {
+          // Without any id, the agent's next command would leave out the frame and reach the page.
+          return WEB_FRAME_URL.test(targetInfo.url)
+            ? [{ id: "", url: shortUrl(targetInfo.url), error: "This frame did not answer. List the frames again." }]
+            : [];
+        }
+      })
+    );
+    return lists.flat();
+  }
+
+  // The id stands for one loaded document, so that nothing reaches whatever the frame loads next.
+  async requireFrame(tabId, frameId) {
+    const target = { tabId, sessionId: this.iframesByTabId.get(tabId)?.get(frameId) };
+    const frame = target.sessionId ? await readFrame(target).catch(() => null) : null;
+    if (frame?.loaderId !== frameId) {
+      throw new Error(
+        `Tab ${tabId} has no frame ${frameId} now: it is gone, or it has loaded again. Nothing was sent. Call page_info with frames: true for the frames and their new ids.`
+      );
+    }
+    return target;
+  }
+
+  // By the last drawn picture the browser decides if a mouse command to the page meets an iframe. Right
+  // after a scroll it would reach the iframe that was there before, so the page has to draw first.
+  async drawBeforeMouse(tabId, method, commandParams) {
+    const isMouse = method === "Input.dispatchMouseEvent";
+    if (isMouse && !this.drawnTabIds.has(tabId)) {
+      await withTimeout(PAGE_DRAW_TIMEOUT_MS, () =>
+        this.evaluateJavascript(tabId, "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))", true)
+      ).catch(() => {});
+    }
+    if (isMouse && commandParams.type !== "mouseWheel") {
+      this.drawnTabIds.add(tabId);
+    } else {
+      this.drawnTabIds.delete(tabId);
+    }
+  }
+
   async executeCdp(params) {
     const session = await this.requireSession(params);
-    const target = params.target && typeof params.target === "object" ? params.target : {};
+    const { frameId, sessionId: _, ...target } =
+      params.target && typeof params.target === "object" ? params.target : {};
     const tabId = target.tabId;
+    const inFrame = frameId !== undefined;
+    if (inFrame && (typeof tabId !== "number" || typeof frameId !== "string")) {
+      throw new Error("A frame needs its id and its tab");
+    }
+    if (inFrame && TAB_ONLY_CDP_METHODS.test(params.method)) {
+      throw new Error(`${params.method} is for the whole tab. Send it without a frame`);
+    }
     let tab;
     if (typeof tabId === "number") {
       tab = await this.requireSessionTab({ ...params, tabId }, "executeCdp");
@@ -684,7 +786,7 @@ class BrowserBackend {
       typeof params.timeoutMs === "number" && params.timeoutMs > 0
         ? Math.min(params.timeoutMs, MAX_CDP_TIMEOUT_MS)
         : DEFAULT_CDP_TIMEOUT_MS;
-    const run = () => withTimeout(timeoutMs, async () => {
+    const run = () => withTimeout(timeoutMs, async (isLate) => {
       if (params.method === "Target.getTargets") {
         return { targetInfos: await chrome.debugger.getTargets() };
       }
@@ -692,6 +794,13 @@ class BrowserBackend {
         throw new Error("executeCdp requires method");
       }
       const commandParams = params.commandParams ?? {};
+      if (inFrame) {
+        this.drawnTabIds.delete(tabId);
+        const frame = await this.requireFrame(tabId, frameId);
+        // The caller was told that it failed, and may have gone on.
+        if (isLate()) return;
+        return await chrome.debugger.sendCommand(frame, params.method, commandParams);
+      }
       if (typeof tabId === "number" && params.method === "Page.captureScreenshot") {
         const shouldHide = this.hasVisibleCursorOverlay(tabId);
         if (shouldHide) {
@@ -706,6 +815,10 @@ class BrowserBackend {
         }
       }
       if (typeof tabId === "number") {
+        if (this.iframesByTabId.get(tabId)?.size) {
+          await this.drawBeforeMouse(tabId, params.method, commandParams);
+          if (isLate()) return;
+        }
         void this.syncCursorForCdp(session.sessionId, params.turn_id, tabId, params.method, commandParams);
       }
       return await chrome.debugger.sendCommand(target, params.method, commandParams);
@@ -834,11 +947,13 @@ class BrowserBackend {
     chrome.debugger.sendCommand({ tabId }, "Page.stopScreencast").catch(() => {});
   }
 
-  // Detaching the debugger ends its screencast.
+  // Detaching the debugger ends its screencast, and its sessions in iframes.
   forgetFrames(tabId) {
     clearTimeout(this.frameHoldsByTabId.get(tabId)?.timer);
     this.frameHoldsByTabId.delete(tabId);
     this.clientScreencastTabIds.delete(tabId);
+    this.iframesByTabId.delete(tabId);
+    this.drawnTabIds.delete(tabId);
   }
 
   hasVisibleCursorOverlay(tabId) {
@@ -1882,13 +1997,32 @@ function cursorArrivalKey(sessionId, turnId, moveSequence) {
   return `${sessionId}:${turnId}:${moveSequence}`;
 }
 
+async function setAutoAttach(target, autoAttach) {
+  await chrome.debugger.sendCommand(target, "Target.setAutoAttach", {
+    autoAttach,
+    waitForDebuggerOnStart: false,
+    flatten: true,
+    ...(autoAttach ? { filter: [{ type: "iframe" }] } : {})
+  });
+}
+
+async function readFrame(target) {
+  return (await chrome.debugger.sendCommand(target, "Page.getFrameTree")).frameTree.frame;
+}
+
+function shortUrl(url) {
+  return url.length > MAX_IFRAME_URL_LENGTH ? `${url.slice(0, MAX_IFRAME_URL_LENGTH)}…` : url;
+}
+
 async function withTimeout(timeoutMs, fn) {
   let timeout;
+  let late = false;
   try {
     return await Promise.race([
-      fn(),
+      fn(() => late),
       new Promise((_, reject) => {
         timeout = setTimeout(() => {
+          late = true;
           reject(new Error(`Timed out after ${timeoutMs}ms waiting for CDP command.`));
         }, timeoutMs);
       })
