@@ -524,6 +524,9 @@ func TestMCPCommandsForAFrame(t *testing.T) {
 			t.Fatalf("%s: a frame id that is no id must fail, got %#v", id, results[id])
 		}
 	}
+	if text := contentTexts(results["empty"])[0]; !strings.Contains(text, "nothing was sent") || !strings.Contains(text, "Call page_info with frames: true again") {
+		t.Fatalf("expected to hear what to do, got %s", text)
+	}
 	page, frame := map[string]any{"tabId": 1.0}, map[string]any{"tabId": 1.0, "frameId": "f1"}
 	if want := []any{page, page, frame, page, frame}; !reflect.DeepEqual(targets, want) {
 		t.Fatalf("expected the commands at %v, got %v (%v)", want, targets, sent)

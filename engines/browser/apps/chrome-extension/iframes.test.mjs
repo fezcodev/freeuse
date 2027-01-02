@@ -149,7 +149,7 @@ test("a frame that hangs neither holds up the list nor runs a command after its 
   await new Promise(setImmediate);
   timeOut(2_000);
   const [hung, two] = await list;
-  assert.deepEqual([hung.id, hung.url, two.id], [undefined, "https://a.example/", "doc-two"]);
+  assert.deepEqual([hung.id, hung.url, two.id], ["", "https://a.example/", "doc-two"]);
   assert.match(hung.error, /did not answer/);
   timeOut(10_000);
   await late;

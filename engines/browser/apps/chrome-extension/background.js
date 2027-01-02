@@ -724,8 +724,9 @@ class BrowserBackend {
           sessions.set(loaderId, sessionId);
           return [{ id: loaderId, url: shortUrl(url) }, ...(await this.findFrames(target, sessions))];
         } catch {
+          // Without any id, the agent's next command would leave out the frame and reach the page.
           return WEB_FRAME_URL.test(targetInfo.url)
-            ? [{ url: shortUrl(targetInfo.url), error: "This frame did not answer. List the frames again." }]
+            ? [{ id: "", url: shortUrl(targetInfo.url), error: "This frame did not answer. List the frames again." }]
             : [];
         }
       })

@@ -706,9 +706,9 @@ func (server *mcpServer) runCDPTool(arguments map[string]any) (any, error) {
 	}
 	if raw, ok := arguments["frame_id"]; ok && raw != nil {
 		// Without a usable id the command would reach the page instead.
-		frameID, err := requiredStringArg(arguments, "frame_id")
-		if err != nil {
-			return nil, err
+		frameID := optionalStringArg(arguments, "frame_id")
+		if frameID == "" {
+			return nil, errors.New("frame_id is not the id of an iframe, so nothing was sent. An iframe that did not answer has an empty id. Call page_info with frames: true again")
 		}
 		args = append([]string{"--frame-id=" + frameID}, args...)
 	}
