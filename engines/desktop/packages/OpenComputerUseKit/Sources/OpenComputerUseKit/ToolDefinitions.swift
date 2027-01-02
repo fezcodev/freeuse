@@ -171,7 +171,7 @@ public enum ToolDefinitions {
         ),
         ToolDefinition(
             name: "scroll",
-            description: "Scroll an element by index, at screenshot pixel coordinates (x, y), or at the window center when neither is given. Supports discrete line scrolling or continuous trackpad-like pixel scrolling. This tool is part of plugin `Computer Use`.",
+            description: "Scroll an element by index, at screenshot pixel coordinates (x, y), or at the window center when neither is given. This tool is part of plugin `Computer Use`.",
             annotations: defaultAnnotations(),
             inputSchema: objectSchema(
                 properties: [
@@ -181,10 +181,6 @@ public enum ToolDefinitions {
                     "x": numberProperty(description: "Optional X coordinate in screenshot pixel coordinates (must be paired with y)"),
                     "y": numberProperty(description: "Optional Y coordinate in screenshot pixel coordinates (must be paired with x)"),
                     "pages": numberProperty(description: "Number of pages to scroll. Fractional values are supported. Defaults to 1"),
-                    "scroll_mode": stringProperty(
-                        description: "macOS scroll event mode: line (default, discrete wheel lines) or continuous (phased trackpad-like pixel gesture with isContinuous=1).",
-                        enumValues: ScrollMode.allCases.map(\.rawValue)
-                    ),
                 ],
                 required: ["app", "direction"]
             )

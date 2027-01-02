@@ -42,22 +42,6 @@ enum MouseButtonKind: String {
     }
 }
 
-public enum ScrollMode: String, CaseIterable, Sendable {
-    case line
-    case continuous
-}
-
-func parseScrollMode(_ rawValue: String?) throws -> ScrollMode {
-    let normalized = rawValue?
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-        .lowercased() ?? ScrollMode.line.rawValue
-    guard let mode = ScrollMode(rawValue: normalized) else {
-        let expected = ScrollMode.allCases.map(\.rawValue).joined(separator: ", ")
-        throw ComputerUseError.invalidArguments("Invalid scroll_mode '\(rawValue ?? "")'. Expected one of: \(expected)")
-    }
-    return mode
-}
-
 enum InputSimulation {
     static let maxKeyboardUnicodeChunkLength = 64
 
@@ -133,89 +117,41 @@ enum InputSimulation {
         )
     }
 
-    /// Builds the CGEvent sequence for a scroll.
-    /// In `.line` mode, emits a discrete scroll-wheel event for each page, up to ten.
-    /// In `.continuous` mode, emits a phased trackpad-like gesture (`began` -> `changed` -> `ended`)
-    /// with `.pixel` units and `scrollWheelEventIsContinuous = 1` so AppKit, WebKit, and Electron
-    /// scroll views handle it consistently.
-    static func makeScrollEvents(
-        at point: CGPoint,
-        direction: String,
-        pages: Double,
-        mode: ScrollMode = .line,
-        viewportExtent: CGFloat? = nil,
-        source: CGEventSource? = nil
-    ) throws -> [CGEvent] {
-        if mode == .line {
-            // Chromium moves at most one page for each event.
-            let count = min(10, max(1, Int(min(pages, 10).rounded(.up))))
-            return try (0..<count).map { _ in
-                let w1 = wheel1(direction: direction, pages: pages / Double(count))
-                let w2 = wheel2(direction: direction, pages: pages / Double(count))
-                guard let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: w1, wheel2: w2, wheel3: 0) else {
-                    throw ComputerUseError.message("Failed to create scroll event.")
-                }
-                event.location = point
-                return event
-            }
-        }
-
-        let totalW1 = pixelWheel1(direction: direction, pages: pages, viewportExtent: viewportExtent)
-        let totalW2 = pixelWheel2(direction: direction, pages: pages, viewportExtent: viewportExtent)
-        // CGScrollPhase raw values: began = 1, changed = 2, ended = 4
-        let phases: [(phase: Int64, w1: Int32, w2: Int32)] = [
-            (1, 0, 0),
-            (2, totalW1, totalW2),
-            (4, 0, 0),
-        ]
-        var events: [CGEvent] = []
-        events.reserveCapacity(phases.count)
-        for step in phases {
-            guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: step.w1, wheel2: step.w2, wheel3: 0) else {
-                throw ComputerUseError.message("Failed to create continuous scroll event.")
+    /// One wheel event for each page, up to ten: Chromium moves at most one page for each event.
+    static func makeScrollEvents(at point: CGPoint, direction: String, pages: Double) throws -> [CGEvent] {
+        let count = min(10, max(1, Int(min(pages, 10).rounded(.up))))
+        let w1 = wheel1(direction: direction, pages: pages / Double(count))
+        let w2 = wheel2(direction: direction, pages: pages / Double(count))
+        return try (0..<count).map { _ in
+            guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: w1, wheel2: w2, wheel3: 0) else {
+                throw ComputerUseError.message("Failed to create scroll event.")
             }
             event.location = point
-            event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: step.phase)
-            events.append(event)
-        }
-        return events
-    }
-
-    /// Native scroll views drop gestures, or jump, when the steps arrive at once or carry the time of their creation.
-    static func postScrollEvents(_ events: [CGEvent], mode: ScrollMode, post: (CGEvent) -> Void) {
-        for (index, event) in events.enumerated() {
-            if index > 0 { Thread.sleep(forTimeInterval: mode == .line ? 0.05 : 0.02) }
-            event.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-            post(event)
+            return event
         }
     }
 
-    static func scrollTargeted(
-        at point: CGPoint,
-        direction: String,
-        pages: Double,
-        mode: ScrollMode = .line,
-        viewportExtent: CGFloat? = nil,
-        window: (id: CGWindowID, point: CGPoint)?,
-        pid: pid_t
-    ) throws {
+    static func scrollTargeted(at point: CGPoint, direction: String, pages: Double, window: (id: CGWindowID, point: CGPoint)?, pid: pid_t) throws {
         try requireUsableComputerUseSession()
-        let events = try makeScrollEvents(at: point, direction: direction, pages: pages, mode: mode, viewportExtent: viewportExtent, source: nil)
+        let events = try makeScrollEvents(at: point, direction: direction, pages: pages)
         if let window {
             for event in events {
                 try SkyLightSPI.shared.address(event, toWindow: window.id, at: window.point)
             }
         }
-        postScrollEvents(events, mode: mode) { $0.postToPid(pid) }
+        for (index, event) in events.enumerated() {
+            if index > 0 { Thread.sleep(forTimeInterval: 0.05) }
+            event.postToPid(pid)
+        }
         Thread.sleep(forTimeInterval: 0.1)
     }
 
-    static func scrollGlobally(at point: CGPoint, direction: String, pages: Double, mode: ScrollMode = .line, viewportExtent: CGFloat? = nil) throws {
+    static func scrollGlobally(at point: CGPoint, direction: String, pages: Double) throws {
         try requireUsableComputerUseSession()
-        let source = mode == .continuous ? CGEventSource(stateID: .hidSystemState) : nil
-        let events = try makeScrollEvents(at: point, direction: direction, pages: pages, mode: mode, viewportExtent: viewportExtent, source: source)
-        postScrollEvents(events, mode: mode) { $0.post(tap: .cghidEventTap) }
+        for (index, event) in try makeScrollEvents(at: point, direction: direction, pages: pages).enumerated() {
+            if index > 0 { Thread.sleep(forTimeInterval: 0.05) }
+            event.post(tap: .cghidEventTap)
+        }
         Thread.sleep(forTimeInterval: 0.1)
     }
 
@@ -537,36 +473,6 @@ enum InputSimulation {
 
     private static func scrollWheelDelta(for pages: Double) -> Int32 {
         let rawValue = (12.0 * pages).rounded(.toNearestOrAwayFromZero)
-        let clamped = min(Double(Int32.max), max(1, rawValue))
-        return Int32(clamped)
-    }
-
-    static func pixelWheel1(direction: String, pages: Double, viewportExtent: CGFloat? = nil) -> Int32 {
-        switch direction {
-        case "up": return scrollPixelDelta(for: pages, viewportExtent: viewportExtent)
-        case "down": return -scrollPixelDelta(for: pages, viewportExtent: viewportExtent)
-        default: return 0
-        }
-    }
-
-    static func pixelWheel2(direction: String, pages: Double, viewportExtent: CGFloat? = nil) -> Int32 {
-        switch direction {
-        case "left": return scrollPixelDelta(for: pages, viewportExtent: viewportExtent)
-        case "right": return -scrollPixelDelta(for: pages, viewportExtent: viewportExtent)
-        default: return 0
-        }
-    }
-
-    /// Scales pixel scroll distance to 70% of the target element/window extent (minimum 80 px per page,
-    /// falling back to 420 px when no viewport extent is available).
-    static func scrollPixelDelta(for pages: Double, viewportExtent: CGFloat? = nil) -> Int32 {
-        let basePerPage: Double
-        if let extent = viewportExtent, extent.isFinite, extent > 0 {
-            basePerPage = max(80.0, Double(extent) * 0.7)
-        } else {
-            basePerPage = 420.0
-        }
-        let rawValue = (basePerPage * pages).rounded(.toNearestOrAwayFromZero)
         let clamped = min(Double(Int32.max), max(1, rawValue))
         return Int32(clamped)
     }

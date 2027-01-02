@@ -1038,8 +1038,7 @@ public final class ComputerUseService {
         elementIndex: String? = nil,
         x: Double? = nil,
         y: Double? = nil,
-        pages: Double = 1,
-        scrollMode: ScrollMode = .line
+        pages: Double = 1
     ) throws -> ToolCallResult {
         let normalized = direction.lowercased()
         guard ["up", "down", "left", "right"].contains(normalized) else {
@@ -1054,8 +1053,6 @@ public final class ComputerUseService {
         if elementIndex != nil && (x != nil || y != nil) {
             throw ComputerUseError.invalidArguments("scroll accepts either element_index or x/y coordinates, not both")
         }
-
-        let isHorizontal = normalized == "left" || normalized == "right"
 
         if let elementIndex {
             let snapshot = try snapshotForAction(app: query, elementIndex: elementIndex)
@@ -1076,7 +1073,7 @@ public final class ComputerUseService {
             let pageAction = record.rawActions.first { $0.caseInsensitiveCompare("AXScroll\(normalized.capitalized)ByPage") == .orderedSame }
             // The system's own page action moves native scroll areas the wrong way, so it is only for
             // windows that a wheel event cannot name.
-            if scrollMode == .line, !canAddressWindow(of: snapshot), let pageAction, let element = record.element,
+            if !canAddressWindow(of: snapshot), let pageAction, let element = record.element,
                let repeatCount = integralScrollPageCount(pages) {
                 let movement = try observingScroll(near: point, target: record, snapshot: snapshot) {
                     for _ in 0..<repeatCount {
@@ -1088,20 +1085,17 @@ public final class ComputerUseService {
                 return try scrollResult(movement, query: query, snapshot: snapshot)
             }
 
-            guard let frame = record.localFrame else {
+            guard record.localFrame != nil else {
                 throw ComputerUseError.stateUnavailable("element \(elementIndex) has no scrollable frame")
             }
-            guard let windowBounds = snapshot.windowBounds, let point else {
+            guard let point else {
                 throw ComputerUseError.stateUnavailable("element \(elementIndex) is outside the visible part of the window. Scroll its container, or omit element_index to scroll at the window center.")
             }
-            let visible = frame.intersection(CGRect(origin: .zero, size: windowBounds.size))
             let movement = try observingScroll(near: point, target: record, snapshot: snapshot) {
                 try performScrollEvent(
                     at: try windowPointToGlobalPoint(snapshot: snapshot, point: point),
                     direction: normalized,
                     pages: pages,
-                    scrollMode: scrollMode,
-                    viewportExtent: isHorizontal ? visible.width : visible.height,
                     targetDescription: "element_index=\(elementIndex)",
                     snapshot: snapshot
                 )
@@ -1118,8 +1112,6 @@ public final class ComputerUseService {
                     at: point,
                     direction: normalized,
                     pages: pages,
-                    scrollMode: scrollMode,
-                    viewportExtent: bounds.map { isHorizontal ? $0.width : $0.height },
                     targetDescription: targetDescription,
                     snapshot: snapshot
                 )
@@ -1167,7 +1159,7 @@ public final class ComputerUseService {
         }
         return try ScrollMovement.observe(
             positions: { samples.map { SnapshotBuilder.currentPosition(of: $0.element) } },
-            includesContent: ScrollMovement.includesContent(frames: samples.map(\.frame), at: point, windowSize: bounds.size),
+            includesContent: ScrollMovement.includesContent(frames: samples.map(\.frame), at: point, in: target?.localFrame, windowSize: bounds.size),
             scroll: scroll
         )
     }
@@ -2778,8 +2770,6 @@ public final class ComputerUseService {
         at point: CGPoint,
         direction: String,
         pages: Double,
-        scrollMode: ScrollMode = .line,
-        viewportExtent: CGFloat? = nil,
         targetDescription: String,
         snapshot: AppSnapshot
     ) throws {
@@ -2799,11 +2789,11 @@ public final class ComputerUseService {
                 snapshot: snapshot
             )
             InputSimulation.prepareAppForGlobalPointerInput(snapshot.app)
-            try InputSimulation.scrollGlobally(at: eventPoint, direction: direction, pages: pages, mode: scrollMode, viewportExtent: viewportExtent)
+            try InputSimulation.scrollGlobally(at: eventPoint, direction: direction, pages: pages)
             return
         }
 
-        try InputSimulation.scrollTargeted(at: eventPoint, direction: direction, pages: pages, mode: scrollMode, viewportExtent: viewportExtent, window: window, pid: snapshot.app.pid)
+        try InputSimulation.scrollTargeted(at: eventPoint, direction: direction, pages: pages, window: window, pid: snapshot.app.pid)
     }
 
     private func performDragEvent(

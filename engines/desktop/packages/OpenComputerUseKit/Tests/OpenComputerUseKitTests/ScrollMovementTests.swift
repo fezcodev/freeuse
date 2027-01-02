@@ -40,10 +40,14 @@ final class ScrollMovementTests: XCTestCase {
     func testContentThatAnAppDrawsItselfCannotBeChecked() {
         let window = CGRect(x: 0, y: 0, width: 800, height: 600), close = CGRect(x: 7, y: 6, width: 14, height: 16)
         let point = CGPoint(x: 400, y: 300)
-        func content(_ frames: [CGRect]) -> Bool { ScrollMovement.includesContent(frames: frames, at: point, windowSize: window.size) }
+        func content(_ frames: [CGRect], in target: CGRect? = nil) -> Bool { ScrollMovement.includesContent(frames: frames, at: point, in: target, windowSize: window.size) }
         XCTAssertFalse(content([window, CGRect(x: 0, y: 28, width: 800, height: 572), close]))
         XCTAssertTrue(content([window, CGRect(x: 200, y: 280, width: 600, height: 40)]))
         XCTAssertTrue(content([window, CGRect(x: 0, y: -900, width: 800, height: 5000)]))
+        let pane = CGRect(x: 320, y: 150, width: 180, height: 400)
+        XCTAssertFalse(content([window, pane]))
+        XCTAssertFalse(content([window, pane], in: pane))
+        XCTAssertTrue(content([window, pane, CGRect(x: 320, y: 290, width: 180, height: 20)], in: pane))
 
         let drawn = ScrollMovement.observe(positions: { [.zero] }, includesContent: false, sleep: { _ in }, scroll: {})
         XCTAssertEqual(drawn, .unknown)

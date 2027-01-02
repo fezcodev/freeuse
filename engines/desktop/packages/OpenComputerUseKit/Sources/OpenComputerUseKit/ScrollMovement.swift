@@ -24,12 +24,13 @@ enum ScrollMovement: Equatable {
     }
 
     /// Only content can show that nothing moved: a row at the scroll point, or a document larger than the
-    /// window. The window, its groups and its buttons also stand still around content that an app draws itself.
-    static func includesContent(frames: [CGRect], at point: CGPoint, windowSize: CGSize) -> Bool {
-        frames.contains { frame in
+    /// window. The window and its panes also stand still around content that an app draws itself. A row is
+    /// flat beside the named element, or beside the window without one.
+    static func includesContent(frames: [CGRect], at point: CGPoint, in target: CGRect?, windowSize: CGSize) -> Bool {
+        let rowHeight = min(target?.height ?? windowSize.height, windowSize.height) / 8
+        return frames.contains { frame in
             frame.contains(point)
-                && (frame.width * frame.height <= windowSize.width * windowSize.height / 4
-                    || frame.width > windowSize.width * 1.1 || frame.height > windowSize.height * 1.1)
+                && (frame.height <= rowHeight || frame.width > windowSize.width * 1.1 || frame.height > windowSize.height * 1.1)
         }
     }
 

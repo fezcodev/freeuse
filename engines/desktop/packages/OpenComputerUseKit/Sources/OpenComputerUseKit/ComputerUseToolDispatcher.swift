@@ -106,8 +106,7 @@ public final class ComputerUseToolDispatcher {
                 elementIndex: optionalElementIndex(in: arguments),
                 x: optionalDouble("x", in: arguments),
                 y: optionalDouble("y", in: arguments),
-                pages: optionalDouble("pages", in: arguments) ?? 1,
-                scrollMode: try parseScrollMode(optionalString("scroll_mode", in: arguments))
+                pages: optionalDouble("pages", in: arguments) ?? 1
             )
         case "drag":
             return try service.drag(
